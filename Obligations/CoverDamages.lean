@@ -151,28 +151,28 @@ def difference [DecidableEq Key] [DecidableEq Party] (b : Breach Key Party) (end
   if lot.units == 0 then return {}
   let mut qty := 0
   let mut value := 0
-  if let .deals _ := method then
-    if p.completeThrough.before cut then throw .incomplete
-    let mut seen := []
-    for x in p.deals do
-      if x.ref != b.ref || cut.before x.agreed then continue
-      if asOf.before x.known then throw (.factNeeded x.id)
-      if x.known.before x.agreed then throw .chronology
-      if let some prev := seen.find? (fun (y : Deal Key Party) => y.id == x.id) then
-        if x != prev then throw (.conflictingEntry x.id)
-        continue
-      seen := x :: seen
-      let linked := x.replaces.atTime asOf
-      let comparable := x.comparable.atTime asOf
-      if linked == some false || comparable == some false then continue
-      if linked.isNone || comparable.isNone then throw (.factNeeded x.id)
-      let (who,other) := if lot.side == .buy then (x.customer,x.supplier) else (x.supplier,x.customer)
-      if who != b.ref.creditor || other == who || other == b.ref.debtor ||
-          x.currency != lot.currency || x.item != lot.item then throw .scope
-      if x.agreed.before b.ref.occurred then throw .chronology
-      qty := qty+x.units
-      if lot.units < qty then throw .scope
-      value := value+x.units*x.unitPrice
+  if p.completeThrough.before cut then throw .incomplete
+  let mut seen := []
+  for x in p.deals do
+    if x.ref != b.ref || cut.before x.agreed then continue
+    if asOf.before x.known then throw (.factNeeded x.id)
+    if x.known.before x.agreed then throw .chronology
+    if let some prev := seen.find? (fun (y : Deal Key Party) => y.id == x.id) then
+      if x != prev then throw (.conflictingEntry x.id)
+      continue
+    seen := x :: seen
+    let linked := x.replaces.atTime asOf
+    let comparable := x.comparable.atTime asOf
+    if linked == some false || comparable == some false then continue
+    if linked.isNone || comparable.isNone then throw (.factNeeded x.id)
+    let (who,other) := if lot.side == .buy then (x.customer,x.supplier) else (x.supplier,x.customer)
+    if who != b.ref.creditor || other == who || other == b.ref.debtor ||
+        x.currency != lot.currency || x.item != lot.item then throw .scope
+    if x.agreed.before b.ref.occurred then throw .chronology
+    qty := qty+x.units
+    if lot.units < qty then throw .scope
+    value := value+x.units*x.unitPrice
+  if method == .current && qty > 0 then throw .replacementExists
   let current := if method == .deals false then 0 else lot.units-qty
   let (spot,extra) ← if current > 0 then p.spot lot ending.effective asOf else pure (0,0)
   value := value+current*spot

@@ -89,7 +89,7 @@ example :
     amounts {settled with receipts := receipt "убытки" .paidDamages 250 :: settled.receipts} =
       .error (.damages (.conflictingEntry "убытки")) ∧
     amounts {settled with limit := .byLaw 800} = .ok (1200,700,0,600,400) ∧
-    amounts {settled with limit := .inAdvance 0 (.decided false (t 26))} = .ok (1200,700,0,0,400) ∧
+    amounts {settled with limit := .inAdvance 0 (.decided false (t 26))} = .ok (1200,700,0,0,200) ∧
     amounts {settled with limit := .inAdvance 0 (yes 26)} = amounts settled := by
   repeat' first | apply And.intro | rfl
 

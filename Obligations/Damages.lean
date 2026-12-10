@@ -9,16 +9,32 @@ open Surety (Moment)
 open ClaimTransfer.Statutory (Evidence)
 variable {Key Party Act : Type}
 
+/-- Освобождение за отдельный день и освобождение за весь эпизод имеют
+разные последствия для пени, начисляемой за несколько дней. -/
+inductive LiabilityFinding where
+  | episode (status : Penalty.Liability)
+  | onDay (status : Penalty.Liability)
+
+-- Прежняя краткая запись означает вывод по эпизоду в целом.
+instance : Coe Penalty.Liability LiabilityFinding := ⟨.episode⟩
+abbrev LiabilityFinding.liable := episode .liable
+abbrev LiabilityFinding.excused := episode .excused
+abbrev LiabilityFinding.unknown := episode .unknown
+
 structure Breach (Key Party : Type) where
   ref : Ref Key Party
-  liability : Penalty.Liability
+  finding : LiabilityFinding
+
+def Breach.liability (b : Breach Key Party) : Penalty.Liability :=
+  match b.finding with
+  | .episode status | .onDay status => status
 
 /-- Датированный эпизод из того же источника, который определяет нарушение и
 освобождение от ответственности при расчёте договорной неустойки. -/
 def ofIncident (contract episode : Key) (i : Penalty.Incident Key Party) (stamp : Moment) :
     Option (Breach Key Party) :=
   (i.breachOn stamp.day).map (fun _ =>
-    ⟨⟨contract,i.debtId,episode,i.debtor,i.creditor,stamp⟩,i.responsibleOn stamp.day⟩)
+    ⟨⟨contract,i.debtId,episode,i.debtor,i.creditor,stamp⟩,.onDay (i.responsibleOn stamp.day)⟩)
 
 /-- Разовый штраф, который сам потерпевший обязан уплатить своему
 контрагенту по другому договору. Сумма установлена без судебного снижения,
@@ -89,6 +105,8 @@ def File.boundedDamages [DecidableEq Key] [DecidableEq Party] (f : File Key Part
   terms.bound f.limit amount cut asOf
 
 structure Award (Party Act : Type) where
+  /-- Учтённый в данном расчёте ущерб. При взыскании только неустойки
+  показатели ущерба, упущенной выгоды и восстановления не оцениваются. -/
   actual : Nat := 0
   profit : Nat := 0
   restored : Nat := 0
@@ -121,12 +139,14 @@ def sumCredits [DecidableEq Key] (receipts : List (Receipt Key Party)) (kind : C
   receipts.foldl (fun n r => if r.credit == kind then n+r.amount else n) 0
 
 def File.actionable [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (breach : Option (Breach Key Party))
-    (cut asOf : Moment) : Except (Issue Key) Bool := do
+    (cut asOf : Moment) (forPeriodPenalty := false) : Except (Issue Key) Bool := do
   if asOf.before cut then throw .chronology
   if f.completeThrough.before cut then throw .incomplete
   let some b := breach | return false
   if b.ref != f.ref then throw .scope
-  if cut.before b.ref.occurred || b.liability == .excused then return false
+  if cut.before b.ref.occurred then return false
+  if forPeriodPenalty && (b.finding matches .onDay _) then return true
+  if b.liability == .excused then return false
   if b.liability == .unknown then throw .liabilityEvidence
   return true
 
@@ -188,11 +208,10 @@ def File.assessLoss [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (
 
 def File.award [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (breach : Option (Breach Key Party))
     (cut asOf : Moment) (pay : Key → Nat → Act) : Except (Issue Key) (Award Party Act) := do
-  if !(← f.actionable breach cut asOf) then return {}
-  let receipts ← f.entries cut asOf
-  let s ← f.assessLoss receipts cut asOf
-  let loss := s.net
-  let mut d : Penalty.Compensation := ⟨0,loss⟩
+  let spansDays := f.penalty.any (fun p => f.ref.occurred.day < p.accruedThrough.day)
+  if !(← f.actionable breach cut asOf (forPeriodPenalty := spansDays)) then return {}
+  let rule := f.penalty.elim Penalty.DamagesRule.chooseLoss (·.rule)
+  let duty := Money.paymentDuty f.ref.debtor f.ref.creditor (pay f.market.currency)
   if let some p := f.penalty then
     if p.ref != f.ref || p.currency != f.market.currency then throw .scope
     if p.accruedThrough.before f.ref.occurred || p.known.before p.accruedThrough then throw .chronology
@@ -202,10 +221,18 @@ def File.award [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (breac
       let further ← review.deduction f.ref f.market.currency cut asOf p.decision.after404
         (p.decision.accrued-p.decision.after404)
       if further != 0 then throw .penaltyEvidence
-    d := p.decision.compensation p.rule loss
-  let damages := (← f.boundedDamages d.damages cut asOf) - sumCredits receipts .paidDamages
-  let penalty := d.penalty - sumCredits receipts .paidPenalty
-  let duty := Money.paymentDuty f.ref.debtor f.ref.creditor (pay f.market.currency)
+    if rule == .exclusive || rule == .choosePenalty then
+      let receipts ← f.entries cut asOf (· == .paidPenalty)
+      let remaining := p.decision.awarded - sumCredits receipts .paidPenalty
+      return {penalty := remaining, penaltyDuty := duty remaining}
+  let receipts ← f.entries cut asOf
+  let s ← if ← f.actionable breach cut asOf then f.assessLoss receipts cut asOf else pure ⟨0,0,0,0⟩
+  let d := rule.split (f.penalty.elim 0 (·.decision.awarded)) s.net
+  let uncovered ← f.boundedDamages d.damages cut asOf
+  let paidPenalty := sumCredits receipts .paidPenalty
+  let paidDamages := sumCredits receipts .paidDamages
+  let damages := rule.remaining uncovered paidDamages d.penalty paidPenalty
+  let penalty := rule.remaining d.penalty paidPenalty uncovered paidDamages
   return ⟨s.actual,s.profit,s.restored,damages,penalty,duty damages,duty penalty,s.furtherReduction404⟩
 
 theorem restorationOfOneHeadBounded (proven returned : Nat) :

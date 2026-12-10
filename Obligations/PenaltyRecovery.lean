@@ -133,35 +133,45 @@ abbrev Balances (Key : Type) := Rights (Except (Issue Key) Nat)
 def duties (r : Ref Key Party) (currency : Key) (pay : Key → Nat → Act) (b : Balances Key) :=
   b.map (fun amount => amount.map (Money.paymentDuty r.debtor r.creditor (pay currency)))
 
-private def penaltyBalance [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (amount : Except (Issue Key) Nat)
-    (cut asOf : Moment) : Except (Issue Key) Nat := do
-  let n ← amount
-  if n == 0 then return 0
-  let receipts ← f.entries cut asOf (· == .paidPenalty)
-  return n - sumCredits receipts .paidPenalty
-
-private def damageBalance [DecidableEq Key] [DecidableEq Party] (f : File Key Party)
-    (rule : Penalty.DamagesRule) (amount : Except (Issue Key) Nat) (cut asOf : Moment)
-    (otherCover : Except (Issue Key) Nat := .ok 0) : Except (Issue Key) Nat := do
+private def grossDamages [DecidableEq Key] [DecidableEq Party] (f : File Key Party)
+    (eligible : Except (Issue Key) Bool) (rule : Penalty.DamagesRule) (amount : Except (Issue Key) Nat)
+    (cut asOf : Moment) (otherCover : Except (Issue Key) Nat) (upTo : Option Nat := none) :
+    Except (Issue Key) Nat := do
   if rule == .exclusive || rule == .choosePenalty then return 0
-  if (f.boundedDamages 1 cut asOf).toOption == some 0 then return 0
-  let receipts ← f.entries cut asOf (fun c => c == .paidDamages || (c matches .restored _))
+  if !(← eligible) || (f.boundedDamages 1 cut asOf).toOption == some 0 then return 0
+  let receipts ← f.entries cut asOf (fun c => c matches .restored _)
   let gross := (← f.assessLoss receipts cut asOf).net
   let loss ← if gross == 0 then pure 0 else otherCover.map (gross - ·)
   let n ← if rule == .offset && loss > 0 then amount else pure 0
-  let combined := rule.split n loss
-  return (← f.boundedDamages combined.damages cut asOf) - sumCredits receipts .paidDamages
+  let uncovered := (rule.split n loss).damages
+  -- Для распределения платежа достаточно установить покрытие в пределах его суммы.
+  f.boundedDamages (upTo.elim uncovered (min uncovered)) cut asOf
+
+/-- Доказательства размера второго требования нужны только при зачтённом
+платеже по нему, который способен уменьшить первое требование. -/
+private def balance [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (rule : Penalty.DamagesRule)
+    (own other : Credit Key) (amount : Except (Issue Key) Nat)
+    (otherUpTo : Nat → Except (Issue Key) Nat) (cut asOf : Moment) :
+    Except (Issue Key) Nat := do
+  let due ← amount
+  if due == 0 then return 0
+  let paid := sumCredits (← f.entries cut asOf (· == own)) own
+  if due ≤ paid || rule != .offset then return due - paid
+  let otherPaid := sumCredits (← f.entries cut asOf (· == other)) other
+  if otherPaid == 0 then return due - paid
+  return rule.remaining due paid (← otherUpTo otherPaid) otherPaid
 
 private def report [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (kind : Kind)
     (choices : Choices Key Party) (amount : Except (Issue Key) Nat) (cut asOf : Moment)
-    (otherCover : Except (Issue Key) Nat) :
+    (otherCover : Except (Issue Key) Nat) (damageEligible : Except (Issue Key) Bool) :
     Except (Issue Key) (Balances Key) := do
-  let fine := fun () => penaltyBalance f amount cut asOf
-  let loss := fun rule => damageBalance f rule amount cut asOf otherCover
+  let loss := fun rule cap => grossDamages f damageEligible rule amount cut asOf otherCover cap
+  let fine := fun rule => balance f rule .paidPenalty .paidDamages amount (fun paid => loss rule (some paid)) cut asOf
+  let damages := fun rule => balance f rule .paidDamages .paidPenalty (loss rule none) (fun _ => amount) cut asOf
   match kind with
-  | .offset => return .payable (fine ()) (loss .offset)
-  | .cumulative => return .payable (fine ()) (loss .cumulative)
-  | .exclusive => return .payable (fine ()) (.ok 0)
+  | .offset => return .payable (fine .offset) (damages .offset)
+  | .cumulative => return .payable (fine .cumulative) (damages .cumulative)
+  | .exclusive => return .payable (fine .exclusive) (.ok 0)
   | .alternative =>
     let chosen ← choices.atTime f.ref cut asOf
     -- Зачтённое погашение альтернативной меры должно согласовываться
@@ -171,23 +181,25 @@ private def report [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (k
       let receipts ← f.entries cut asOf (· == credit)
       if sumCredits receipts credit > 0 then throw (Issue.incompatibleCredit (Key := Key))
     match chosen with
-    | some .penalty => checkPaid .damages; return .payable (fine ()) (.ok 0)
-    | some .damages => checkPaid .penalty; return .payable (.ok 0) (loss .chooseLoss)
+    | some .penalty => checkPaid .damages; return .payable (fine .choosePenalty) (.ok 0)
+    | some .damages => checkPaid .penalty; return .payable (.ok 0) (damages .chooseLoss)
     | none =>
       checkPaid .damages
       checkPaid .penalty
-      return .alternatives (fine ()) (loss .chooseLoss)
+      return .alternatives (fine .choosePenalty) (damages .chooseLoss)
 
 /-- Для подтверждённого нарушения санкция выводится из условия или закона.
 Отсутствие действительной неустойки оставляет обычное требование об убытках. -/
 def assess [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (b : Option (Breach Key Party))
     (a : Accrual Key Party) (terms : Option (Terms Key Party)) (choices : Choices Key Party) (cut asOf : Moment)
     (otherCover : Except (Issue Key) Nat := .ok 0) : Except (Issue Key) (Balances Key) := do
-  if !(← f.actionable b cut asOf) then return .payable (.ok 0) (.ok 0)
+  if !(← f.actionable b cut asOf (forPeriodPenalty := true)) then return .payable (.ok 0) (.ok 0)
+  let damageEligible := f.actionable b cut asOf
   let selected ← a.selected f
   let some tariff := selected | do
     if f.penalty.isSome then throw .scope
-    return .payable (.ok 0) (damageBalance f .chooseLoss (.ok 0) cut asOf otherCover)
+    let damages := grossDamages f damageEligible .chooseLoss (.ok 0) cut asOf otherCover
+    return .payable (.ok 0) (balance f .chooseLoss .paidDamages .paidPenalty damages (fun _ => .ok 0) cut asOf)
   let mut kind := Kind.offset
   if let some term := terms then
     if term.ref != f.ref then throw .scope
@@ -206,6 +218,6 @@ def assess [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (b : Optio
     if kind == .alternative then
       let choice ← choices.atTime f.ref cut asOf
       if choice != some (if prev.rule == .choosePenalty then .penalty else .damages) then throw .electionEvidence
-  report f kind choices amount cut asOf otherCover
+  report f kind choices amount cut asOf otherCover damageEligible
 
 end Obligations.Damages.PenaltyRecovery

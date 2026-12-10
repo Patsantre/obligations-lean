@@ -34,14 +34,15 @@ example :
     scenario prices (.deals false) 24 = .ok (0,1500) ∧
     scenario prices (.deals true) 24 = .ok (0,2300) ∧
     scenario prices (.deals false) 26 = .ok (0,1900) ∧
-    scenario prices .current 26 = .ok (0,2500) ∧
+    scenario prices .current 26 = .error (.damages .replacementExists) ∧
     scenario {prices with deals := [late,early,late]} (.deals false) 26 = .ok (0,1900) ∧
     scenario {prices with deals := [early,{late with unitPrice := 700}]} (.deals false) 26 = .ok (0,900) ∧
     scenario prices (.deals false) 26 {endWork with causedByBreach := .decided false (t 25)} = .ok (0,900) ∧
     scenario prices (.deals false) 26 {endWork with causedByBreach := .pending} =
       .error (.damages (.factNeeded r.episode)) := by repeat' first | apply And.intro | rfl
 
-private def remote := {prices with
+private def marketOnly := {prices with deals := []}
+private def remote := {marketOnly with
   spots := [quote "Орёл" (t 24) 1250]
   fallback := some ⟨"Орёл",yes 24,yes 24,50⟩}
 private def b : Breach String String := ⟨r,.liable⟩
@@ -54,7 +55,7 @@ example :
     scenario {remote with fallback := some ⟨"Орёл",.pending,yes 24,50⟩} .current 26 =
       .error (.damages (.marketEvidence "секция")) ∧
     scenario {remote with spots := (quote "Тула" (t 24) 1400) :: remote.spots} .current 26 = .ok (0,2500) ∧
-    abstractSeller prices = .ok 400 ∧ abstractSeller remote = .ok 1200 ∧
+    abstractSeller marketOnly = .ok 400 ∧ abstractSeller remote = .ok 1200 ∧
     scenario {prices with deals := [early,{late with units := 3}]} (.deals false) 26 = .error (.damages .scope) ∧
     scenario {prices with deals := [{early with supplier := contractor}]} (.deals false) 26 = .error (.damages .scope) ∧
     scenario {prices with deals := [{early with comparable := .decided false (t 23)},late]} (.deals false) 26 = .ok (0,1300) ∧
@@ -69,12 +70,12 @@ private def afterAdvance :=
   let credits := build.source.credits.map (fun x => {x with origin := {x.origin with claim := {x.origin.claim with quantity := 8000}}})
   {build with source := {build.source with credits}}
 example :
-    scenario prices .current 27 endWork (finish 1 23) = .ok (0,2100) ∧
-    scenario prices .current 27 endWork (finish 4 20) = .ok (0,0) ∧
-    scenario prices .current 27 endWork (finish 1 25) = .error .history ∧
-    scenario prices .current 27 endWork (finish 1 24) = .error .history ∧
-    scenario prices .current 27 endWork afterAdvance = .error .identity ∧
-    scenario prices .current 27 endWork afterAdvance f ⟨r.contract,r.duty,"цена",10,1000,2000⟩ = .ok (0,2500) := by
+    scenario marketOnly .current 27 endWork (finish 1 23) = .ok (0,2100) ∧
+    scenario marketOnly .current 27 endWork (finish 4 20) = .ok (0,0) ∧
+    scenario marketOnly .current 27 endWork (finish 1 25) = .error .history ∧
+    scenario marketOnly .current 27 endWork (finish 1 24) = .error .history ∧
+    scenario marketOnly .current 27 endWork afterAdvance = .error .identity ∧
+    scenario marketOnly .current 27 endWork afterAdvance f ⟨r.contract,r.duty,"цена",10,1000,2000⟩ = .ok (0,2500) := by
   repeat' first | apply And.intro | rfl
 
 end Obligations.CoverDamageExamples

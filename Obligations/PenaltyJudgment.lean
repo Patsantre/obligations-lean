@@ -104,6 +104,18 @@ structure Compensation where
   | .cumulative => ⟨sanction, provedLoss⟩
   | .chooseLoss => ⟨0, provedLoss⟩
 
+/-- Платёж погашает указанное требование. При зачётной неустойке часть
+платежа сверх этого требования погашает общий остаток по тому же эпизоду.
+Суммы требований уже учитывают судебное снижение и предел убытков. -/
+def DamagesRule.remaining (rule : DamagesRule) (due paid otherDue otherPaid : Nat) : Nat :=
+  if rule == .offset then due - paid - (otherPaid - otherDue) else due - paid
+
+theorem offsetRemainingTotal (p d paidP paidD : Nat) :
+    DamagesRule.offset.remaining p paidP d paidD + DamagesRule.offset.remaining d paidD p paidP =
+      p + d - (paidP + paidD) := by
+  simp only [DamagesRule.remaining, beq_self_eq_true, if_true]
+  omega
+
 abbrev Decision.compensation (d : Decision) (rule : DamagesRule) (provedLoss : Nat) : Compensation :=
   rule.split d.awarded provedLoss
 

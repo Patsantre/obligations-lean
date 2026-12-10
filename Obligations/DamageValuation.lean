@@ -12,7 +12,7 @@ inductive Issue (Key : Type) where
   | chronology | scope | incomplete | conflictingEntry (id : Key)
   | factNeeded (id : Key) | priceDate | marketEvidence (item : Key)
   | estimateRequired (id : Key) | invalidEstimate (id : Key) | penaltyEvidence | interestEvidence | intentEvidence | liabilityEvidence
-  | electionEvidence | conflictingElections | incompatibleCredit
+  | electionEvidence | conflictingElections | incompatibleCredit | replacementExists
   deriving DecidableEq
 
 inductive PriceBasis where | statute | otherLegalAct | agreement deriving DecidableEq
