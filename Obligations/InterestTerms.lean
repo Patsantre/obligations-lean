@@ -23,11 +23,13 @@ structure CompoundTerms (Key Party : Type) where
 def CompoundTerms.allowed [DecidableEq Key] [DecidableEq Party] (t : CompoundTerms Key Party)
     (r : Ref Key Party) (asOf : Moment) : Except (Issue Key) Bool := do
   if t.ref != r then throw .scope
-  let some applies := t.applicable.atTime asOf | throw .compoundEvidence
-  if !applies then return false
-  match t.basis with
-  | .statute _ => return true
-  | .agreement _ both => (both.atTime asOf).elim (.error .compoundEvidence) pure
+  let applies := t.applicable.atTime asOf
+  let business := match t.basis with
+    | .statute _ => some true
+    | .agreement _ both => both.atTime asOf
+  if applies == some false || business == some false then return false
+  if applies == some true && business == some true then return true
+  throw .compoundEvidence
 
 private def liableBase (day n : Nat) (liability : Penalty.Liability) : Except (Issue Key) Nat := do
   if n == 0 then return 0
@@ -42,11 +44,17 @@ structure Rebase where
   fromDay : Nat
   maturedReduction : Nat
 
+/-- Непогашенная часть созревших процентов на открытие дня. Выписка содержит
+только платежи предыдущих дней. -/
+abbrev MaturedBalance (Key Party : Type) := File Key Party → Moment → Nat → Except (Issue Key) Nat
+
 private def Account.compounded [DecidableEq Key] [DecidableEq Party] (a : Account Key Party)
     (f : File Key Party) (t : CompoundTerms Key Party) (cut asOf : Moment) (ordinaryOnly : Bool)
-    (correction : Option (Rebase × Nat) := none) : Except (Issue Key) Accrued := do
+    (balanceAt : MaturedBalance Key Party) (correction : Option (Rebase × Nat) := none) :
+    Except (Issue Key) Accrued := do
   let mut principalOpen := true
   let mut matured := 0
+  let mut satisfied := 0
   let mut out : Accrued := {}
   let last := min cut.day (a.shorterThrough.getD cut.day)
   for day in [a.ref.occurred.day:last+1] do
@@ -65,8 +73,15 @@ private def Account.compounded [DecidableEq Key] [DecidableEq Party] (a : Accoun
     let mut arrears := 0
     if matured > 0 then
       let past := {f with receipts := f.receipts.filter (·.when.day < day)}
-      let rows ← (past.entries cut asOf (· == .paidInterest395)).mapError Issue.damages
-      arrears ← liableBase day (matured - sumCredits rows .paidInterest395) (t.onOverdueInterest day)
+      let otherPayments := past.receipts.any fun r => r.ref == f.ref && r.amount > 0 &&
+        (r.credit == .paidDamages || r.credit == .paidPenalty)
+      if otherPayments then
+        let remaining ← balanceAt past ⟨day,0⟩ matured
+        satisfied := max satisfied (matured - remaining)
+      else
+        let rows ← (past.entries cut asOf (· == .paidInterest395)).mapError Issue.damages
+        satisfied := sumCredits rows .paidInterest395
+      arrears ← liableBase day (matured - satisfied) (t.onOverdueInterest day)
     if principal + arrears > 0 then
       out := out.addDay day (← a.charge day (principal + arrears) ordinaryOnly)
     if t.dueAtClose day then
@@ -111,49 +126,87 @@ theorem acceptedAwardMeetsFloor {floor proposed n : Nat}
   · cases accepted
     omega
 
-/-- Доказанное судом снижение применяется к договорным процентам. Денежная
-граница рассчитывается на датах и остатках из выписки. Более поздняя часть
-простых процентов сохраняется в её фактическом размере. -/
-def Account.price [DecidableEq Key] [DecidableEq Party] (a : Account Key Party) (f : File Key Party)
-    (terms : Pricing Key Party) (cut asOf : Moment) : Except (Issue Key) Priced := do
-  if a.ref != f.ref || a.currency != f.market.currency then throw .scope
-  if asOf.before cut then throw .chronology
-  if f.completeThrough.before cut then throw .incomplete
-  if !(← a.hasDelay cut asOf) then return ⟨{},0⟩
-  let compound ← match terms.compound with
-    | some t => (t.allowed a.ref asOf).map (fun ok => if ok then some t else none)
-    | none => pure none
+private def Account.priceFor [DecidableEq Key] [DecidableEq Party] (a : Account Key Party)
+    (f : File Key Party) (compound : Option (CompoundTerms Key Party)) (review : Option (InterestReview Key Party))
+    (cut asOf : Moment) (balanceAt : MaturedBalance Key Party) : Except (Issue Key) Priced := do
   let accrue := fun (atCut : Moment) (ordinary : Bool) =>
     match compound with
-    | some t => a.compounded f t atCut asOf ordinary
+    | some t => a.compounded f t atCut asOf ordinary balanceAt
     | none => a.accrued atCut asOf ordinary
   let gross ← accrue cut false
-  let some j := terms.review | return ⟨gross,gross.amount⟩
+  let some j := review | return ⟨gross,gross.amount⟩
   if j.ref != a.ref || j.currency != a.currency then throw .scope
   if j.known.before j.through || j.through.before a.ref.occurred then throw .chronology
   if asOf.before j.known then return ⟨gross,gross.amount⟩
   if cut.before j.through then throw .reviewPeriod
   let period ← accrue j.through false
   if j.awarded == period.amount then return ⟨gross,gross.amount⟩
-  let contractual := (a.special matches some (.agreement _,_)) ||
-    (compound.any (fun t => t.basis matches .agreement _ _))
-  if !contractual || !j.onDebtorMotion || !j.clearlyDisproportionate || period.amount < j.awarded then
-    throw .invalidReduction
+  if !j.onDebtorMotion || !j.clearlyDisproportionate || period.amount < j.awarded then throw .invalidReduction
+  -- Если ставка установлена законом, договор мог добавить только проценты
+  -- на проценты. Сумма за основной долг за рассматриваемый период защищена.
+  let mut statutoryPrincipal := 0
+  if !(a.special matches some (.agreement _,_)) then
+    if !compound.any (fun t => t.basis matches .agreement _ _) then throw .invalidReduction
+    statutoryPrincipal := (← a.accrued j.through asOf).amount
+    if period.amount ≤ statutoryPrincipal then throw .invalidReduction
   let floor ← match compound with
     | none => a.accrued j.through asOf true
-    | some _ => match j.compoundFloor with
-      | none => throw .reviewEvidence
-      | some .principal => a.accrued j.through asOf true
-      | some .permittedCompound => accrue j.through true
-  let awarded ← checkFloor floor.amount j.awarded
+    | some t =>
+      if t.basis matches .statute _ then accrue j.through true
+      else match j.compoundFloor with
+        | some .principal => a.accrued j.through asOf true
+        | some .permittedCompound => accrue j.through true
+        | none =>
+          let simple ← a.accrued j.through asOf true
+          let compounded ← accrue j.through true
+          if simple.amount != compounded.amount then throw .reviewEvidence
+          pure simple
+  let awarded ← checkFloor (max floor.amount statutoryPrincipal) j.awarded
   let delta := period.amount-awarded
   if let some t := compound then
     if j.through.day < cut.day && (gross.lastCharged.any (· > j.through.day)) then
       let some rebase := j.rebase | throw .reviewEvidence
       if rebase.fromDay ≤ j.through.day || rebase.maturedReduction > delta then throw .invalidReduction
       if rebase.fromDay ≤ min cut.day (a.shorterThrough.getD cut.day) then
-        let adjusted ← a.compounded f t cut asOf false (some (rebase,delta))
+        let adjusted ← a.compounded f t cut asOf false balanceAt (some (rebase,delta))
         return ⟨gross,adjusted.amount⟩
   return ⟨gross,gross.amount-delta⟩
+
+/-- При неизвестной допустимости капитализации сравниваем оба правовых
+исхода на дату среза, включая действие уже известного судебного решения. -/
+def Account.price [DecidableEq Key] [DecidableEq Party] (a : Account Key Party) (f : File Key Party)
+    (terms : Pricing Key Party) (cut asOf : Moment) (maturedBalance : Option (MaturedBalance Key Party) := none) :
+    Except (Issue Key) Priced := do
+  if a.ref != f.ref || a.currency != f.market.currency then throw .scope
+  if asOf.before cut then throw .chronology
+  if f.completeThrough.before cut then throw .incomplete
+  if !(← a.hasDelay cut asOf) then return ⟨{},0⟩
+  let balanceAt := maturedBalance.getD fun past opening due => do
+    let mut rule := Penalty.DamagesRule.chooseLoss
+    let mut fine := 0
+    if let some p := past.penalty then
+      if p.ref != a.ref || p.currency != a.currency then throw .scope
+      if opening.before p.accruedThrough || asOf.before p.known ||
+          p.known.before p.accruedThrough || p.accruedThrough.before a.ref.occurred then throw .penaltyTerms
+      rule := p.rule
+      fine := p.decision.awarded
+    let sums := PenaltyRecovery.settleAmounts past (.ok true) rule (.ok fine) (.ok due) opening asOf true
+    sums.interest.mapError Issue.damages
+  let price := fun compound => a.priceFor f compound terms.review cut asOf balanceAt
+  let some t := terms.compound | return ← price none
+  if t.ref != a.ref then throw .scope
+  -- Созревание в конце последнего дня впервые изменит базу завтра.
+  let last := min cut.day (a.shorterThrough.getD cut.day)
+  let first := a.ref.occurred.day
+  if !(List.range (last-first)).any (fun n => t.dueAtClose (first+n)) then return ← price none
+  match t.allowed a.ref asOf with
+  | .ok true => price (some t)
+  | .ok false => price none
+  | .error .compoundEvidence =>
+    match price none, price (some t) with
+    | .ok x, .ok y => if x == y then return x else throw .compoundEvidence
+    | .error x, .error y => if x == y then throw x else throw .compoundEvidence
+    | _, _ => throw .compoundEvidence
+  | .error why => throw why
 
 end Obligations.Damages.DefaultInterest

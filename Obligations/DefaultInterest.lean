@@ -198,16 +198,13 @@ def Account.claims [DecidableEq Key] [DecidableEq Party] (a : Account Key Party)
   if cut.before a.ref.occurred || (a.incident.breachOn a.ref.occurred.day).getD 0 == 0 then
     return ⟨a.ref,a.currency,accrued,.ok 0,.ok 0⟩
   if f.penalty.isSome then throw .penaltyTerms
-  let interest := do
-    let rows ← (f.entries cut asOf (· == .paidInterest395)).mapError Issue.damages
-    return accrued.amount - sumCredits rows .paidInterest395
-  let damages := do
-    if !(← a.responsible cut.day asOf) then return 0
-    let rows ← (f.entries cut asOf (fun c => c == .paidDamages || (c matches .restored _))).mapError Issue.damages
-    let loss ← (f.assessLoss rows cut asOf).mapError Issue.damages
-    let due ← (f.boundedDamages (uncoveredLoss accrued.amount loss.net) cut asOf).mapError Issue.damages
-    return due - sumCredits rows .paidDamages
-  return ⟨a.ref,a.currency,accrued,interest,damages⟩
+  let eligible := a.responsible cut.day asOf
+  let sums := PenaltyRecovery.settleAmounts f (eligible.mapError fun _ => Damages.Issue.liabilityEvidence)
+    .chooseLoss (.ok 0) (.ok accrued.amount) cut asOf true
+  let detailed := fun why => match why, eligible with
+    | .liabilityEvidence, .error err => err
+    | _, _ => Issue.damages why
+  return ⟨a.ref,a.currency,accrued,sums.interest.mapError detailed,sums.damages.mapError detailed⟩
 
 def Claims.duties (c : Claims Key Party) (pay : Key → Nat → Act) :=
   let due := Money.paymentDuty c.ref.debtor c.ref.creditor (pay c.currency)

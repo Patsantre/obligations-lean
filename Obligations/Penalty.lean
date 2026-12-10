@@ -127,6 +127,20 @@ def loanDelay (a : Installments Id Party) (status : LoanStatus) (cal : Performan
     ⟨a.id, a.debtor, a.creditor, .restitution,
       overdueAtStart (fun day => (loanPosition a (.invalid term) cal day).due), responsible⟩
 
+/-- Дневная база после установленных препятствий. День с нулевой базой
+сохраняет место в эпизоде и исключается также из разового штрафа. -/
+def Incident.adjustMoneyBase (i : Incident Id Party) (first last : Nat)
+    (adjust : Nat → Nat → Liability → Except ε Nat) : Except ε (Incident Id Party) := do
+  let mut days := []
+  for day in [first:last+1] do
+    let some opening := i.breachOn day | continue
+    let status := i.responsibleOn day
+    let base ← adjust day opening status
+    days := (day,(base,if base == 0 then Liability.excused else status)) :: days
+  return {i with
+    breachOn := fun day => (days.lookup day).map Prod.fst
+    responsibleOn := fun day => ((days.lookup day).map Prod.snd).getD .unknown}
+
 structure Period where
   /-- Первый и, если установлен, последний юридически учитываемые дни
   одного эпизода. Для законной пени применяются границы, допустимые законом. -/

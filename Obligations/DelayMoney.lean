@@ -35,21 +35,13 @@ def Case.penaltyIncident [DecidableEq Key] [DecidableEq Party] (c : Case Key Par
   if i.debtId != r.duty || i.debtor != r.debtor || i.creditor != r.creditor then throw .scope
   if asOf.before cut then throw .chronology
   if c.schedule.completeThrough.before cut then throw .incomplete
-  let mut days : List (Nat × (Nat × Penalty.Liability)) := []
-  for day in [r.occurred.day:cut.day+1] do
-    let some opening := i.breachOn day | continue
+  i.adjustMoneyBase r.occurred.day cut.day fun day opening status => do
     let atTime : Moment := ⟨day,orderInDay day⟩
     let (_,raw) := c.schedule.portions .atEvent atTime
     if raw.hi-raw.lo != opening then throw .scope
-    if i.responsibleOn day == .excused then
-      days := (day,0,Penalty.Liability.excused) :: days
-      continue
+    if status == .excused then return 0
     let p ← c.position c.whole atTime asOf
-    let some base := p.debtorDelay.exact | throw .penaltyEvidence
-    days := (day,base,if base == 0 then .excused else i.responsibleOn day) :: days
-  return {i with
-    breachOn := fun day => (days.lookup day).map Prod.fst,
-    responsibleOn := fun day => ((days.lookup day).map Prod.snd).getD .unknown}
+    p.debtorDelay.exact.elim (.error .penaltyEvidence) pure
 
 /-- Договорная плата за пользование фактическим остатком. Функция dayCharge
 задаёт ставку и календарь конкретного займа. Округление — после суммирования. -/

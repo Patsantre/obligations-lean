@@ -80,19 +80,23 @@ private def Account.branch [DecidableEq Key] [DecidableEq Party] (a : Account Ke
     (f : File Key Party) (pricing : Pricing Key Party) (terms : PenaltyTerms Key Party)
     (fine : PenaltyRecovery.Accrual Key Party) (b : Breach Key Party)
     (withPenalty withInterest : Bool) (cut asOf : Moment) : Except (Issue Key) (Branch (Balance Key)) := do
-  let interest : Balance Key := if withInterest then (a.price f pricing cut asOf).map Priced.awarded else .ok 0
-  let unpaid := interest.bind fun due => if due == 0 then .ok 0
-    else (paidFor f .paidInterest395 cut asOf).map (due - ·)
-  let cover := interest.mapError (fun _ => Damages.Issue.interestEvidence)
   let sanction := if withPenalty then fine else {fine with law := none,clause := none,review := none}
   let lossChoices := terms.lossChoices.getD ⟨f.completeThrough,[]⟩
-  let rights ← (PenaltyRecovery.assess f (some b) sanction (if withPenalty then terms.lossRule else none)
-    lossChoices cut asOf cover).mapError Issue.damages
+  let settle := fun file periodFine atCut cover =>
+    PenaltyRecovery.assessWithInterest file (some b) periodFine (if withPenalty then terms.lossRule else none)
+      lossChoices atCut asOf cover withInterest
+  let atOpening : MaturedBalance Key Party := fun past opening due => do
+    let prior := {sanction with throughDay := min sanction.throughDay (opening.day-1)}
+    let (unpaid,_) ← (settle past prior opening (.ok due)).mapError Issue.damages
+    unpaid.mapError Issue.damages
+  let interest : Balance Key := if withInterest then (a.price f pricing cut asOf (some atOpening)).map Priced.awarded else .ok 0
+  let cover := interest.mapError (fun _ => Damages.Issue.interestEvidence)
+  let (unpaid,rights) ← (settle f sanction cut cover).mapError Issue.damages
   let detailed := fun e => match e with
     | Damages.Issue.interestEvidence => match interest with
       | .error why => why | .ok _ => Issue.damages e
     | _ => Issue.damages e
-  return ⟨unpaid,rights.map (fun r => r.mapError detailed)⟩
+  return ⟨unpaid.mapError detailed,rights.map (fun r => r.mapError detailed)⟩
 
 /-- Все условия в одной выписке охватывают одну непрерывную просрочку.
 При одновременном взыскании проценты имеют зачётный характер по отношению
@@ -110,7 +114,12 @@ def Account.recovery [DecidableEq Key] [DecidableEq Party] (a : Account Key Part
   if !liable then return .settled empty
   let fine : PenaltyRecovery.Accrual Key Party :=
     {ref := a.ref,currency := a.currency,incident := a.incident,law := terms.statute,clause := terms.clause,
-     throughDay := last,rounding := a.rounding,review := terms.review}
+     throughDay := last,rounding := a.rounding,review := terms.review,
+     adjustBase := a.baseDuringDelay.map fun _ day known opening =>
+       (a.eligibleBase false day known opening).mapError fun
+         | .damages why => why
+         | .scope => .scope
+         | _ => .penaltyEvidence}
   let branch := a.branch f pricing terms fine ⟨a.ref,.liable⟩
   let some selected ← (fine.selected f).mapError Issue.damages | do
     if f.penalty.isSome then throw .penaltyTerms
