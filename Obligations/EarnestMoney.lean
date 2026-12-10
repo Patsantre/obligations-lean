@@ -121,8 +121,9 @@ structure Qualification (Key Party : Type) where
   security : Option (SecurityFor Key Party)
   deriving DecidableEq
 
-private def File.qualify (f : File Key Party) (paid : Nat) (now : Moment) :
+private def File.qualify [DecidableEq Party] (f : File Key Party) (paid : Nat) (now : Moment) :
     Except Issue (Qualification Key Party) := do
+  if f.giver = f.taker then throw .parties
   let kind ← classify paid f.purpose (f.evidence.meaningAt now)
   let earnest := kind == .earnest
   let bound := match f.purpose with | .price => BoundParties.both | .conclude .. => f.preliminaryPromisors
@@ -205,6 +206,7 @@ def File.saleGiverIsBuyer [DecidableEq Key] [DecidableEq Party] (f : File Key Pa
   let pre := match f.purpose with | .price => false | .conclude .. => true
   let target := match f.purpose with | .price => f.contract | .conclude main _ => main
   if target != s.id || f.cash != s.cash || (pre && f.contract = s.id) then throw .wrongContract
+  if f.giver = f.taker then throw .parties
   let buyerPays := f.giver == s.sale.buyer && f.taker == s.sale.seller
   if !buyerPays && !(pre && f.giver == s.sale.seller && f.taker == s.sale.buyer) then throw .parties
   return buyerPays

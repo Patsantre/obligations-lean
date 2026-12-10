@@ -18,7 +18,12 @@ structure Delivery (Key : Type) where
   quantity : Nat
   deriving DecidableEq
 
-inductive Basis where | payment | loss | penalty | difference1062 | delivery deriving DecidableEq
+inductive Basis where
+  | payment | loss | penalty | difference1062 | delivery
+  /-- Платёж из выписки по денежному обязательству. amount содержит сумму
+  к уплате, а deferred — оставшуюся часть с ненаступившим сроком. -/
+  | scheduledPayment (deferred : Nat)
+  deriving DecidableEq
 
 structure Debt (Key Party : Type) where
   id : Key
@@ -31,10 +36,10 @@ structure Debt (Key Party : Type) where
   basis : Basis
   deriving DecidableEq
 
-/-- Уже причитающаяся часть долга из общей модели. Прежнее исполнение
-в её сумме учтено, в выписку переносятся только дальнейшие платежи. -/
+/-- Оба остатка берутся из одного среза денежного обязательства. Платежи,
+учтённые в исходном срезе, повторно в журнал обеспечения не вносятся. -/
 def Debt.ofPosition (p : Security.Position Key Party) (cash : Key) : Debt Key Party :=
-  ⟨p.id,p.debtor,p.creditor,.money cash,p.due,.payment⟩
+  ⟨p.id,p.debtor,p.creditor,.money cash,p.due,.scheduledPayment (p.balance - p.due)⟩
 
 /-- Уже установленное соотношение неустойки и убытков (§ 5). У каждого
 требования своя проводка; в обеспеченный долг попадает возмещаемая часть убытков. -/
@@ -96,6 +101,9 @@ structure Receipt (Key Party : Type) where
 
 inductive Event (Key Party : Type) where
   | receipt (value : Receipt Key Party) | arises (debt : Debt Key Party)
+  /-- Следующий срез по тому же графику. Установлено, какая часть уменьшения
+  остатка с предыдущего среза уже проведена в журнале обеспечения. -/
+  | reconciledPosition (debt : Debt Key Party) (overlap : Nat)
   | fact (condition : Key)
   | instruct (actor : Party) (debt : Key) (maximum : Nat)
   | extinguish (debt : Key)
@@ -117,7 +125,7 @@ structure File (Key Party : Type) where
 
 inductive Issue where
   | asset | terms | conflictingRecord | order | chronology | unknownDebt
-  | conflictingDebt | wrongTransfer | excessPayment | allocation | interestTerms
+  | conflictingDebt | reconcilePayments | wrongTransfer | excessPayment | allocation | interestTerms
   deriving DecidableEq
 
 structure DebtAccount (Key Party : Type) where
@@ -127,10 +135,29 @@ structure DebtAccount (Key Party : Type) where
   excessDirect : Nat := 0
   fromFund : Nat := 0
   dischargedOtherwise : Nat := 0
+  /-- Накопленная сумма исполнений из журнала, уже включённая в срез долга. -/
+  inPosition : Nat := 0
   deriving DecidableEq
 
-def DebtAccount.remaining (d : DebtAccount Key Party) : Nat :=
-  d.debt.amount - (d.directlyPaid + d.fromFund + d.dischargedOtherwise)
+private def DebtAccount.sincePosition (d : DebtAccount Key Party) : Nat :=
+  d.directlyPaid + d.fromFund + d.dischargedOtherwise - d.inPosition
+
+/-- Сумма, уже подлежащая исполнению. -/
+def DebtAccount.remaining (d : DebtAccount Key Party) : Nat := d.debt.amount - d.sincePosition
+
+/-- Весь непогашенный долг, включая платежи с ненаступившим сроком. -/
+def DebtAccount.outstanding (d : DebtAccount Key Party) : Nat :=
+  match d.debt.basis with
+  | .scheduledPayment deferred => d.debt.amount + deferred - d.sincePosition
+  | _ => d.remaining
+
+/-- Перенос исходного среза сохраняет обе суммы для любого графика. -/
+theorem ofPositionBalances (p : Security.Position Key Party) (cash : Key) :
+    let a : DebtAccount Key Party := {debt := Debt.ofPosition p cash}
+    a.remaining = p.due ∧ a.outstanding = p.balance := by
+  have h := p.withinBalance
+  simp [DebtAccount.remaining, DebtAccount.outstanding, DebtAccount.sincePosition, Debt.ofPosition]
+  omega
 
 def DebtAccount.claim (d : DebtAccount Key Party) :=
   Money.paymentDuty d.debt.debtor d.debt.creditor (Delivery.mk d.debt.asset) d.remaining
@@ -184,6 +211,32 @@ def State.contribution (s : State Key Party) (t : Terms Key Party) :=
 
 private def State.put [DecidableEq Key] (s : State Key Party) (d : DebtAccount Key Party) : State Key Party :=
   {s with debts := (d.debt.id,d) :: s.debts.filter (fun x => x.1 != d.debt.id)}
+
+/-- Новый срез того же графика сохраняет проводки журнала. Если остаток
+уменьшился и в журнале тоже есть исполнение, для зачёта нужна сверка
+источников. Без неё один платёж можно было бы вычесть дважды. -/
+private def State.registerDebt [DecidableEq Key] [DecidableEq Party] (s : State Key Party)
+    (d : Debt Key Party) (overlap : Option Nat := none) : Except Issue (State Key Party) := do
+  if s.endedDebts.contains d.id then throw .chronology
+  let some prior := s.debts.lookup d.id | do
+    if overlap.isSome then throw .reconcilePayments
+    return s.put {debt := d}
+  if prior.debt = d && overlap.isNone then return s
+  let .scheduledPayment oldDeferred := prior.debt.basis | throw .conflictingDebt
+  let .scheduledPayment deferred := d.basis | throw .conflictingDebt
+  let oldBalance := prior.debt.amount + oldDeferred
+  let balance := d.amount + deferred
+  if prior.debt.debtor != d.debtor || prior.debt.creditor != d.creditor ||
+      prior.debt.asset != d.asset || oldBalance < balance || oldDeferred < deferred then
+    throw .conflictingDebt
+  -- Остаток должен вместить все исполнения из журнала, ещё не вошедшие
+  -- в выписку. Совпавшая сумма ограничена уменьшением исходного долга.
+  let least := prior.sincePosition - balance
+  let most := min (oldBalance - balance) prior.sincePosition
+  let shared := overlap.getD least
+  if (overlap.isNone && least != most) || shared < least || most < shared then
+    throw .reconcilePayments
+  return s.put {prior with debt := d, inPosition := prior.inPosition + shared}
 
 private def eligibleDebt [DecidableEq Key] [DecidableEq Party] (t : Terms Key Party) (d : Debt Key Party) : Bool :=
   d.debtor == t.giver && d.creditor == t.holder && d.asset == t.asset &&
@@ -251,13 +304,13 @@ private def State.record [DecidableEq Key] [DecidableEq Party] (s : State Key Pa
   | .pay id =>
     let some d := s.debts.lookup id | throw .unknownDebt
     if r.payer != d.debt.debtor || r.recipient != d.debt.creditor || r.asset != d.debt.asset then throw .wrongTransfer
-    let applied := min d.remaining r.quantity
+    let applied := min d.outstanding r.quantity
     return s.put {d with directlyPaid := d.directlyPaid+applied,excessDirect := d.excessDirect+(r.quantity-applied)}
 
 private def State.observe [DecidableEq Key] (s : State Key Party) (t : Terms Key Party) (key : Key)
-    (inWindow : Bool) :
+    (inWindow : Bool) (scheduled := false) :
     State Key Party := Id.run do
-  if s.observed.contains key then return s
+  if !scheduled && s.observed.contains key then return s
   let mut fund := s.fund
   for (condition,change) in t.changes do
     if condition = key then
@@ -267,17 +320,18 @@ private def State.observe [DecidableEq Key] (s : State Key Party) (t : Terms Key
       | .setRequired level =>
         let resized := fund.release (fund.held-level)
         fund := {resized with toContribute := level-resized.held}
-  return {s with facts := if inWindow then key :: s.facts else s.facts,observed := key :: s.observed,fund}
+  return {s with facts := if inWindow then s.facts.insert key else s.facts,
+                 observed := s.observed.insert key, fund}
 
 private def State.finished [DecidableEq Key] (s : State Key Party) (id : Key) : Bool :=
-  s.endedDebts.contains id || (s.debts.lookup id).any (fun d => d.remaining = 0)
+  s.endedDebts.contains id || (s.debts.lookup id).any (fun d => d.outstanding = 0)
 
 private def State.pending [DecidableEq Key] [DecidableEq Party] (s : State Key Party)
     (t : Terms Key Party) (r : Rule Key) : Bool :=
   if !triggered s.facts r || s.finished r.debt || r.limit = some 0 then false
   else match s.debts.lookup r.debt with
     | none => true
-    | some _ => allowed s t r > 0
+    | some d => eligibleDebt t d.debt && r.limit.all (fun cap => d.fromFund < cap)
 
 /-- Договорные изменения на указанную дату вступают в силу до расчёта списаний
 на этот момент. Для двух самостоятельных проводок нужен порядок внутри дня. -/
@@ -287,21 +341,19 @@ private def step [DecidableEq Key] [DecidableEq Party] (s : State Key Party) (t 
   let before := atTime.before t.starts
   if before then
     match e with
-    | some (.arises _) | some (.extinguish _) | some (.receipt {purpose := .pay _, ..}) => pure ()
+    | some (.arises _) | some (.reconciledPosition ..) | some (.extinguish _) | some (.receipt {purpose := .pay _, ..}) => pure ()
     | _ => throw .chronology
   if atTime = t.starts then st := {st with fund := {st.fund with toContribute := t.initial}}
   let inWindow := !before && t.firstOutside.all atTime.before
   if !before && !inWindow && !st.closed && !t.rules.any (st.pending t) then st := st.close t
   if !st.closed && !before then
-    for (atDate,key) in t.calendar do
-      if atDate = atTime then st := st.observe t key inWindow
+    let stages := (t.calendar.filter (fun entry => entry.1 = atTime)).map Prod.snd
+    for key in stages.eraseDups do
+      st := st.observe t key inWindow (scheduled := true)
   match e with
   | some (.receipt r) => st ← st.record t r
-  | some (.arises d) =>
-    if st.endedDebts.contains d.id then throw .chronology
-    if let some prior := st.debts.lookup d.id then
-      if prior.debt != d then throw .conflictingDebt
-    else st := st.put {debt := d}
+  | some (.arises d) => st ← st.registerDebt d
+  | some (.reconciledPosition d overlap) => st ← st.registerDebt d (some overlap)
   | some (.fact key) => if !st.closed && !before then st := st.observe t key inWindow
   | some (.instruct actor debt maximum) =>
     if !st.closed && actor = t.holder then
@@ -309,7 +361,7 @@ private def step [DecidableEq Key] [DecidableEq Party] (s : State Key Party) (t 
         st := st.applyCredit t debt (min maximum (allowed st t rule))
   | some (.extinguish id) =>
     if let some d := st.debts.lookup id then
-      st := st.put {d with dischargedOtherwise := d.dischargedOtherwise + d.remaining}
+      st := st.put {d with dischargedOtherwise := d.dischargedOtherwise + d.outstanding}
     st := {st with endedDebts := id :: st.endedDebts}
   | _ => pure ()
   if !before && !st.closed then

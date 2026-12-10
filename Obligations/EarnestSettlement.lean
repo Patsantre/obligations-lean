@@ -156,6 +156,9 @@ structure Account (Party : Type) where
   /-- Выдача под тем же обозначением позднее прекращения. Её основание
   устанавливается отдельно от уже возникшей ответственности. -/
   laterTransfers : Nat
+  /-- Обычные платежи цены после события. Основание их удержания или возврата
+  определяется отдельно от расчёта по задатку. -/
+  laterPricePayments : Nat
   capital : Line Party
   sanction : Line Party
   damages : Line Party (Except Issue Nat)
@@ -212,7 +215,9 @@ def closeContract [DecidableEq Key] [DecidableEq Party] (f : File Key Party)
   let book ← (f.book now).mapError Issue.source
   let rows := book.filter fun r => r.contract = f.contract && r.cash = f.cash
   let issues := f.issued rows
-  if issues.any (fun r => r.atTime = e.atTime) then throw .chronology
+  let priceRows := rows.filter fun r => f.purpose = .price && r.posting = .ordinaryPrice &&
+    r.payer = f.giver && r.recipient = f.taker && r.amount > 0
+  if (issues ++ priceRows).any (fun r => r.atTime = e.atTime) then throw .chronology
   let q ← (f.assessThrough e.atTime now).mapError Issue.source
   let some security := q.security | return some (.outside381 q.kind)
   let mut giverBroke := false
@@ -238,10 +243,11 @@ def closeContract [DecidableEq Key] [DecidableEq Party] (f : File Key Party)
   let d := distribute giverBroke (q.paid-share.keptAsPrice-prior) share.secured sanctionAmount
   let (debtor,creditor) := if giverBroke then (f.giver,f.taker) else (f.taker,f.giver)
   let later := issues.foldl (fun n r => if e.atTime.before r.atTime then n+r.amount else n) 0
+  let laterPrice := priceRows.foldl (fun n r => if e.atTime.before r.atTime then n+r.amount else n) 0
   let capital ← paidLine rows .refundOfEarnest f.taker f.giver (d.returnCapital+prior) e.atTime
   let sanction ← paidLine rows (.earnestSanction e.atTime) debtor creditor d.additionalSanction e.atTime
   let damages ← paidLine rows (.damagesForNonperformance e.atTime) debtor creditor loss e.atTime
-  return some (.settled ⟨q.paid,share.keptAsPrice,d.retainedAsSanction,later,capital,sanction,damages⟩)
+  return some (.settled ⟨q.paid,share.keptAsPrice,d.retainedAsSanction,later,laterPrice,capital,sanction,damages⟩)
 
 /-- Общая точка расчёта продажи для исполнения (§ 25) и состоявшегося
 прекращения или окончательного неисполнения (§ 26). Выдача задатка сама
@@ -274,10 +280,11 @@ def resolveSale [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (s : 
   else
     let some signed := formed | throw .chronology
     if !signed.before e.atTime || issues.any (fun r => r.atTime.before signed) ||
-        priceRows.any (fun r => r.atTime.before signed || !r.atTime.before e.atTime) ||
+        priceRows.any (fun r => r.atTime.before signed || r.atTime = e.atTime) ||
         delivered.any (fun t => t.before signed || !t.before e.atTime) then throw .chronology
   let paid := issues.foldl (fun n r => if r.atTime.before e.atTime then n+r.amount else n) 0
-  let ordinaryPaid := priceRows.foldl (fun n r => n+r.amount) 0
+  let priorPrice := priceRows.filter (fun r => r.atTime.before e.atTime)
+  let ordinaryPaid := priorPrice.foldl (fun n r => n+r.amount) 0
   if !pre then
     let prior ← priorReturns (rows.filter fun r => r.payer = f.taker && r.recipient = f.giver) issues e.atTime
     let gross := paid + ordinaryPaid
@@ -286,7 +293,7 @@ def resolveSale [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (s : 
     let paidPrice := if facts.priorRefund = some .reducesEarnest then gross-prior else gross
     if paidPrice > s.sale.priceRubles then throw .division
     if delivered.isSome && paidPrice = s.sale.priceRubles then return ← normal ()
-  let started := if pre then some false else if delivered.isSome || !priceRows.isEmpty then some true
+  let started := if pre then some false else if delivered.isSome || !priorPrice.isEmpty then some true
     else facts.otherPerformanceStarted
   let result ← closeContract f e {facts with otherPerformanceStarted := started} now
   match result with
