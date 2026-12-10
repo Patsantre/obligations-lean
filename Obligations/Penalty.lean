@@ -1,0 +1,181 @@
+import Obligations.Security
+import Obligations.CurrencyClause
+
+/-! Гл. 3, §§ 2–4 (с. 125–130). Один установленный вид нарушения.
+Расчёт делается по календарным дням. Штраф взимается однократно за данный
+эпизод; пеня начисляется на согласованную базу каждого дня. -/
+namespace Obligations.Penalty
+open Security CurrencyClause
+variable {Id Party Act : Type}
+
+structure Tariff where
+  fine : Nat := 0
+  dailyBps : Nat := 0
+  totalCap : Option Nat := none
+  deriving DecidableEq
+
+def Tariff.boundedBy (a b : Tariff) : Bool :=
+  a.fine ≤ b.fine && a.dailyBps ≤ b.dailyBps && match a.totalCap, b.totalCap with
+    | _, none => true
+    | none, some _ => false
+    | some x, some y => decide (x ≤ y)
+
+inductive Writing where
+  | oral | signedDocument | exchangeEstablishingWrittenAgreement
+  deriving DecidableEq
+
+structure Clause (Id : Type) where
+  debtId : Id
+  form : Writing
+  agreedForThisBreach : Bool
+  otherwiseValid : Bool := true
+  forContract : Bool := true
+  forRestitution : Bool := false
+  tariff : Tariff
+
+def Clause.instrument (c : Clause Id) : Instrument Id where
+  securedId := c.debtId
+  method := .penalty
+  effective := c.form != .oral && c.agreedForThisBreach && c.otherwiseValid
+  penaltyAgreedForRestitution := c.forRestitution
+  penaltyAgreedForContract := c.forContract
+
+/-- Состав нарушения и применимость закона к данному долгу уже установлены.
+Размеры относятся к одному штрафу и одной дневной базе. -/
+structure Statutory where
+  tariff : Tariff
+  increaseAllowed : Bool
+
+inductive Origin where
+  | contract | statute | increasedStatute
+  deriving DecidableEq
+
+structure Selected where
+  origin : Origin
+  tariff : Tariff
+  deriving DecidableEq
+
+inductive Issue where
+  | incomparableTariffs | liabilityUnresolved | roundingNeeded
+  deriving DecidableEq
+
+def select [DecidableEq Id] (debt : Id) (basis : Basis) (law : Option Statutory)
+    (agreement : Option (Clause Id)) : Except Issue (Option Selected) := do
+  let agreed := agreement.bind fun c => if c.instrument.recognizes debt basis then some c.tariff else none
+  match law, agreed with
+  | none, none => return none
+  | none, some t => return some ⟨.contract, t⟩
+  | some l, none => return some ⟨.statute, l.tariff⟩
+  | some l, some t =>
+    if !l.increaseAllowed || t.boundedBy l.tariff
+    then return some ⟨.statute, l.tariff⟩
+    if l.tariff.boundedBy t
+    then return some ⟨.increasedStatute, t⟩
+    throw .incomparableTariffs
+
+inductive Liability where
+  | liable | excused | unknown
+  deriving DecidableEq
+
+inductive Regime where | fault | businessDefault deriving DecidableEq
+
+/-- Отсутствие вины и непреодолимая сила означают юридически установленные
+основания применительно к данному дню, включая их причинную связь.
+Квалификация специальных оснований ответственности предшествует вызову. -/
+def liability (regime : Regime) (noFaultProved forceMajeureProved creditorPrevented : Bool) :
+    Liability :=
+  if creditorPrevented || forceMajeureProved || (regime = .fault && noFaultProved) then .excused
+  else .liable
+
+structure Incident (Id Party : Type) where
+  debtId : Id
+  debtor : Party
+  creditor : Party
+  basis : Basis
+  /-- Наличие нарушения и денежная база для процентной части. Для разового
+  неденежного нарушения без стоимостной оценки допустимо some 0. -/
+  breachOn : Nat → Option Nat
+  responsibleOn : Nat → Liability
+
+private def overdueAtStart (dueAtClose : Nat → Nat) : Nat → Option Nat
+  | 0 => none
+  | day + 1 =>
+    let due := dueAtClose day
+    if due = 0 then none else some due
+
+def installmentDelay (a : Installments Id Party) (responsible : Nat → Liability) : Incident Id Party :=
+  ⟨a.id, a.debtor, a.creditor, .contract, overdueAtStart (fun day => (a.position day).due), responsible⟩
+
+/-- Срок закончился в день d. Первый день начисления — d+1. При оплате
+в течение дня сначала учитывается остаток на начало дня, что включает день
+платежа. Для реституции берём срок возврата, установленный именно для неё. -/
+def loanDelay (a : Installments Id Party) (status : LoanStatus) (cal : PerformanceTerm.Calendar)
+    (responsible : Nat → Liability) : Incident Id Party :=
+  match status with
+  | .binding => installmentDelay a responsible
+  | .invalid term =>
+    ⟨a.id, a.debtor, a.creditor, .restitution,
+      overdueAtStart (fun day => (loanPosition a (.invalid term) cal day).due), responsible⟩
+
+structure Period where
+  /-- Первый и, если установлен, последний юридически учитываемые дни
+  одного эпизода. Для законной пени применяются границы, допустимые законом. -/
+  firstDay : Nat
+  lastDay : Option Nat := none
+
+structure Bounds where
+  confirmed : Nominal
+  possible : Nominal
+  deriving DecidableEq
+
+private structure Violations where
+  occurred : Bool
+  baseSum : Nat
+
+private def priced (t : Tariff) (v : Violations) : Nominal :=
+  let scaled := (if v.occurred then t.fine * 10000 else 0) + v.baseSum * t.dailyBps
+  .reduced (t.totalCap.elim scaled (fun m => min scaled (m * 10000))) 10000 (by decide)
+
+private def Incident.bases (b : Incident Id Party) (period : Period) (asOf : Nat)
+    (includeUnresolved : Bool) : Violations :=
+  let last := period.lastDay.elim asOf (min asOf)
+  (List.range (last + 1 - period.firstDay)).foldl (init := ⟨false,0⟩) fun acc offset =>
+    let day := period.firstDay + offset
+    match b.breachOn day with
+    | none => acc
+    | some base =>
+      match b.responsibleOn day with
+      | .liable => ⟨true, acc.baseSum + base⟩
+      | .unknown => if includeUnresolved then ⟨true, acc.baseSum + base⟩ else acc
+      | .excused => acc
+
+def Incident.assess (b : Incident Id Party) (selected : Selected) (period : Period)
+    (asOf : Nat) : Bounds :=
+  ⟨priced selected.tariff (b.bases period asOf false),
+   priced selected.tariff (b.bases period asOf true)⟩
+
+def Bounds.amount (b : Bounds) (rounding : Rounding) : Except Issue Nat := do
+  let lo ← (b.confirmed.quote .one rounding).mapError fun _ => Issue.roundingNeeded
+  let hi ← (b.possible.quote .one rounding).mapError fun _ => Issue.roundingNeeded
+  if lo = hi then return lo else throw .liabilityUnresolved
+
+structure Accrued where
+  origin : Origin
+  amount : Nat
+  deriving DecidableEq
+
+/-- Готовая сумма возникает только по выбранному законному или договорному
+основанию. Доказанные убытки не являются входом этого расчёта. -/
+def Incident.accrued [DecidableEq Id] (b : Incident Id Party) (law : Option Statutory)
+    (contract : Option (Clause Id)) (period : Period) (asOf : Nat) (rounding := Rounding.exact) :
+    Except Issue (Option Accrued) := do
+  let some chosen ← select b.debtId b.basis law contract | return none
+  let amount ← (b.assess chosen period asOf).amount rounding
+  return some ⟨chosen.origin, amount⟩
+
+theorem oralClauseCannotDisplaceStatute [DecidableEq Id] (c : Clause Id) (debt : Id)
+    (basis : Basis) (law : Statutory) (oral : c.form = .oral) :
+    select debt basis (some law) (some c) = .ok (some ⟨.statute,law.tariff⟩) := by
+  simp [select, Clause.instrument, Instrument.recognizes, oral, Option.bind, pure, Except.pure]
+
+end Obligations.Penalty

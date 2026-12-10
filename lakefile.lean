@@ -1,0 +1,7 @@
+import Lake
+open Lake DSL
+
+package «obligations»
+
+@[default_target]
+lean_lib Obligations
