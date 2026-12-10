@@ -104,7 +104,7 @@ structure ChainState (Key Party : Type) (face : Nat) where
 
 def ChainState.collected [DecidableEq Key] [DecidableEq Party] (s : ChainState Key Party face)
     (collector beneficiary : Party) := s.account.atOld.foldl (fun total r =>
-  if s.collectionParties.lookup r.1 = some (collector,beneficiary) then total+r.2.credited else total) 0
+  if s.collectionParties.lookup r.1 = some (collector,beneficiary) then total+r.2.credited else total) (s.account.withAgent collector beneficiary)
 
 private def Series.applyMove [DecidableEq Key] [DecidableEq Party] (chain : Series Key Party Item)
     (s : ChainState Key Party chain.base.claim.quantity) (entry : NextTransfer Key Party) :
@@ -188,6 +188,8 @@ private def Series.post [DecidableEq Key] [DecidableEq Party] [DecidableEq Item]
   if let .protectedAtOther holder r units := row.event then return {s with account := ← f.creditProtected a holder r units}
   if let .paidForDebtor r := row.event then return {s with account := ← f.creditThird a r}
   if let .forward origin r := row.event then
+    if let some lot := a.atAgents.lookup origin then
+      return {s with account := ← a.forwardAgent origin lot f.claim.item r}
     let some (collector,beneficiary) := s.collectionParties.lookup origin | throw .unsupportedRemittance
     let some held := a.atOld.lookup origin | throw .unsupportedRemittance
     if collector != r.payer || r.item != f.claim.item then throw .wrongReceipt
@@ -209,7 +211,7 @@ private def Series.post [DecidableEq Key] [DecidableEq Party] [DecidableEq Item]
       if r.recipient != old || a.retained = 0 then pure 0
       else if a.holderBalance = 0 then pure r.quantity
       else
-        let accepts ← if special then pure true else consistentNotice ((← guidance).map (·.accepts old))
+        let accepts ← if old == a.holder || special then pure true else consistentNotice ((← guidance).map (·.accepts old))
         if accepts && r.quantity ≥ a.remaining then pure a.retained
         else if !accepts && r.quantity ≤ a.retained then pure r.quantity
         else throw .paymentAllocation
@@ -217,6 +219,9 @@ private def Series.post [DecidableEq Key] [DecidableEq Party] [DecidableEq Item]
   let paid := r.quantity-part
   if paid = 0 then return {s with account := b}
   if r.recipient = b.holder then return {s with account := (b.credit paid).recordReceipt r.recipient (min paid b.holderBalance)}
+  if r.representsHolder && r.recipient != old &&
+      !s.stages.any (fun x => x.finding.passes && x.proposal.move.fromParty == r.recipient) then
+    return {s with account := b.collectForHolder row.id r.recipient paid}
   let inChain := r.recipient = old || s.stages.any (fun x => x.proposal.move.toParty = r.recipient)
   if !inChain && !special then return {s with account := {b with otherUnapplied := b.otherUnapplied+paid}}
   let protectedPayment ← if special then pure true else consistentNotice ((← guidance).map (·.accepts r.recipient))

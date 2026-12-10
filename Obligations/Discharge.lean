@@ -196,8 +196,10 @@ def Book.history [DecidableEq Key] [DecidableEq Party] (b : Book Key Party) (k :
     let reason := if isPerf then Delay.EndReason.performance else .otherDischarge
     -- Банковская запись должна иметь один источник. При использовании платежа
     -- из графика расписка о нём служит подтверждением уже проведённой суммы.
-    if isPerf && c.schedule.paid.any (fun row => row.when == x.when && row.amount > 0) then throw (.conflictingEntry x.id)
-    c ← insertEnd c x.id x.when part reason (Delay.together [applies,x.happened.atTime asOf]) asOf
+    let happened := x.happened.atTime asOf
+    if isPerf && happened != some false && c.schedule.paid.any (fun row => row.when == x.when && row.amount > 0) then
+      throw (.conflictingEntry x.id)
+    c ← insertEnd c x.id x.when part reason (Delay.together [applies,happened]) asOf
     if !isPerf then continue
     let proofs := b.proofs.filter (fun p => p.target == k && !asOf.before p.issued)
     for p in proofs.eraseDups do

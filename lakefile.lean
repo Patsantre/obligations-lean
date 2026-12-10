@@ -5,4 +5,4 @@ package «obligations»
 
 @[default_target]
 lean_lib Obligations where
-  roots := #[`Obligations, `Audit.Counterexamples]
+  roots := #[`Obligations, `Audit.Counterexamples, `Audit.AssignmentSetoffCounterexamples, `Audit.BookModelAudit]

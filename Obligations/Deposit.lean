@@ -74,6 +74,7 @@ inductive Issue where
 количество однородных ценных бумаг. Даты событий идут в порядке совершения. -/
 structure Entry (asset : Asset) (venue : Venue) (lodgedOn : Nat) where
   private mk ::
+  edition : Edition
   principal : Nat
   lastDay : Nat
   ordered : lodgedOn ≤ lastDay
@@ -83,12 +84,12 @@ structure Entry (asset : Asset) (venue : Venue) (lodgedOn : Nat) where
 def lodge (edition : Edition) (asset : Asset) (venue : Venue) (basis : Basis)
     (day principal : Nat) : Option (Entry asset venue day) :=
   if route edition asset venue basis = .ordinaryDeposit
-  then some ⟨principal, day, Nat.le_refl _, false, .held⟩ else none
+  then some ⟨edition, principal, day, Nat.le_refl _, false, .held⟩ else none
 
 variable {asset : Asset} {venue : Venue} {lodgedOn : Nat}
 
-/-- Выдача предполагает обращение получателя. Для нотариуса применяется
-п. 55 Пленума № 54. Конкурирующие заявления с неустановленным приоритетом
+/-- Выдача предполагает обращение получателя. В изложении книги должник может потребовать
+возврата до самой выдачи. В позднейшем режиме для нотариуса применяется п. 55 Пленума № 54. Конкурирующие заявления с неустановленным приоритетом
 требуют отдельного решения. Заявление само по себе деньги не перемещает. -/
 def Entry.step (d : Entry asset venue lodgedOn) (day : Nat) (event : Event) :
     Except Issue (Entry asset venue lodgedOn) := do
@@ -101,9 +102,11 @@ def Entry.step (d : Entry asset venue lodgedOn) (day : Nat) (event : Event) :
     | .held, .creditorAsks | .creditorApplied, .creditorAsks => pure .creditorApplied
     | .held, .debtorAsks | .debtorApplied, .debtorAsks => pure .debtorApplied
     | .creditorApplied, .debtorAsks =>
-        if venue = .notary then throw .creditorHasApplied else pure .disputed
+        if d.edition = .book2016 then pure .debtorApplied
+        else if venue = .notary then throw .creditorHasApplied else pure .disputed
     | .debtorApplied, .creditorAsks =>
-        pure (if venue = .notary then .creditorApplied else .disputed)
+        if d.edition = .book2016 then pure .debtorApplied
+        else pure (if venue = .notary then .creditorApplied else .disputed)
     | .disputed, _ => throw .competingRequests
     | .creditorApplied, .refundDebtor =>
         throw (if venue = .notary then .creditorHasApplied else .noApplication)
@@ -137,12 +140,18 @@ inductive Payee where
   | creditor | debtor
   deriving DecidableEq
 
+inductive IncomeReading where | legalRule | sarbashProposal deriving DecidableEq
+
 /-- Получатель начисленного дохода. Для нотариального депозита кредитор,
 получивший исполнение, имеет право и на доход (п. 56 Пленума № 54).
-Для возврата должнику основание — п. 3 ст. 327. -/
-def Entry.incomePaidTo (d : Entry asset venue lodgedOn) (asOf income : Nat) : Option (Payee × Nat) :=
+Для возврата должнику основание — п. 3 ст. 327. На с. 110 Сарбаш
+предлагает выплачивать доход кредитору и по судебному депозиту. -/
+def Entry.incomePaidTo (d : Entry asset venue lodgedOn) (asOf income : Nat)
+    (reading := IncomeReading.legalRule) : Option (Payee × Nat) :=
   match d.phase with
-  | .collected day _ => if venue = .notary ∧ day ≤ asOf then some (.creditor, income) else none
+  | .collected day _ =>
+    let awarded := reading == .sarbashProposal || (d.edition == .sinceJune2018 && venue == .notary)
+    if day ≤ asOf && awarded then some (.creditor, income) else none
   | .returned day _ => if day ≤ asOf then some (.debtor, income) else none
   | _ => none
 

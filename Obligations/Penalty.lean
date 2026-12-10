@@ -14,11 +14,21 @@ structure Tariff where
   totalCap : Option Nat := none
   deriving DecidableEq
 
+private def Tariff.scaledAt (t : Tariff) (baseSum : Nat) : Nat :=
+  let amount := t.fine * 10000 + baseSum * t.dailyBps
+  t.totalCap.elim amount (fun cap => min amount (cap * 10000))
+
+/-- Сравнение для любого целого итога дневных баз одного нарушения.
+До потолка левого тарифа он линеен, а правый может лишь замедлить рост.
+Достаточно концов линейного участка и первого целого значения за ним.
+После достижения потолка правый тариф может только расти. -/
 def Tariff.boundedBy (a b : Tariff) : Bool :=
-  a.fine ≤ b.fine && a.dailyBps ≤ b.dailyBps && match a.totalCap, b.totalCap with
-    | _, none => true
-    | none, some _ => false
-    | some x, some y => decide (x ≤ y)
+  let within := fun base => decide (a.scaledAt base ≤ b.scaledAt base)
+  within 0 && (a.dailyBps == 0 || match a.totalCap with
+    | none => b.totalCap.isNone && a.dailyBps ≤ b.dailyBps
+    | some cap =>
+      let last := (cap - a.fine) * 10000 / a.dailyBps
+      within last && within (last + 1))
 
 inductive Writing where
   | oral | signedDocument | exchangeEstablishingWrittenAgreement
@@ -133,8 +143,7 @@ private structure Violations where
   baseSum : Nat
 
 private def priced (t : Tariff) (v : Violations) : Nominal :=
-  let scaled := (if v.occurred then t.fine * 10000 else 0) + v.baseSum * t.dailyBps
-  .reduced (t.totalCap.elim scaled (fun m => min scaled (m * 10000))) 10000 (by decide)
+  .reduced (if v.occurred then t.scaledAt v.baseSum else 0) 10000 (by decide)
 
 private def Incident.bases (b : Incident Id Party) (period : Period) (asOf : Nat)
     (includeUnresolved : Bool) : Violations :=

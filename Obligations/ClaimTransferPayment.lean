@@ -126,6 +126,12 @@ def AtOld.handOver (lot : AtOld) (fromCredited fromMisdirected : Nat) : AtOld :=
 def AtOld.owed (lot : AtOld) (rule : CollectionRule) (establishedFromMisdirected : Nat) :=
   rule.share (lot.credited+lot.handedFromCredited+establishedFromMisdirected) - lot.forwarded
 
+/-- Остаток конкретного платежа, принятого представителем за кредитора. -/
+structure AgentReceipt (Party : Type) where
+  agent : Party
+  beneficiary : Party
+  held : Nat
+
 structure Account (Key Party : Type) (originalAmount : Nat) where
   holder : Party
   remaining : Nat
@@ -148,6 +154,7 @@ structure Account (Key Party : Type) (originalAmount : Nat) where
   /-- Часть погашения, возникшая по ст. 413 без предоставления должника. -/
   byIdentity : Nat := 0
   identityWithin : byIdentity ≤ discharged := by decide
+  atAgents : List (Key × AgentReceipt Party) := []
 
 def Account.opening (c : Claim Key Party Item) : Account Key Party c.quantity :=
   {holder := c.creditor,remaining := c.quantity,discharged := 0,retained := 0,balanced := rfl,withinRemaining := Nat.zero_le _}
@@ -263,6 +270,27 @@ private def Account.payNamed (s : Account Key Party originalAmount) (amount : Na
   return {next with otherUnapplied := next.otherUnapplied+(amount-credited),
                     notifiedPortion := .ok (lo-credited,hi-credited)}
 
+def Account.collectForHolder (s : Account Key Party originalAmount) (id : Key) (agent : Party) (amount : Nat) :=
+  let credited := min amount s.holderBalance
+  let next := s.credit credited
+  if credited == 0 then next else
+    {next with atAgents := (id, ⟨agent, s.holder, credited⟩) :: s.atAgents}
+
+def Account.withAgent [DecidableEq Party] (s : Account Key Party originalAmount) (agent beneficiary : Party) :=
+  s.atAgents.foldl (fun total (_, r) =>
+    if r.agent == agent && r.beneficiary == beneficiary then total + r.held else total) 0
+
+/-- Перечисление представителем уменьшает только остаток у него и отмечает
+фактическое получение денег кредитором. Должнику платёж уже зачтён. -/
+def Account.forwardAgent [DecidableEq Key] [DecidableEq Party] [DecidableEq Item]
+    (s : Account Key Party originalAmount) (origin : Key) (lot : AgentReceipt Party)
+    (item : Item) (r : Payment Party Item) : Except Issue (Account Key Party originalAmount) := do
+  if r.item != item || r.payer != lot.agent || r.recipient != lot.beneficiary then throw .wrongReceipt
+  if r.quantity > lot.held then throw .unsupportedRemittance
+  let updated := {lot with held := lot.held - r.quantity}
+  let next := {s with atAgents := (origin, updated) :: s.atAgents.filter (fun row => row.1 != origin)}
+  return next.recordReceipt r.recipient r.quantity
+
 private def File.payHolder [DecidableEq Key] [DecidableEq Party] (f : File Key Party Item)
     (s : Account Key Party f.claim.quantity) (id : Key) (atTime : Moment) (r : Payment Party Item)
     (forRetained : Option Nat := none) : Except Issue (Account Key Party f.claim.quantity) := do
@@ -274,6 +302,7 @@ private def File.payHolder [DecidableEq Key] [DecidableEq Party] (f : File Key P
   if r.recipient = s.holder then
     let next := s.payOriginal r.quantity forRetained
     return if s.finding.passes then next.recordReceipt r.recipient (s.remaining-next.remaining) else next
+  if r.representsHolder && s.finding.passes && !oldAfter then return s.collectForHolder id r.recipient r.quantity
   if r.representsHolder || (oldAfter && s.canStillPayOld) then
     let next := s.payOriginal r.quantity forRetained
     return if oldAfter then next.storeOld id {credited := min s.holderBalance r.quantity} else next
@@ -344,6 +373,8 @@ def File.post [DecidableEq Key] [DecidableEq Party] [DecidableEq Item]
   | .protectedAtOther holder r units => f.creditProtected s holder r units
   | .paidForDebtor r => f.creditThird s r
   | .forward original r =>
+    if let some lot := s.atAgents.lookup original then
+      return ← s.forwardAgent original lot c.item r
     if !s.finding.passes || r.payer != c.creditor || r.recipient != newHolder || r.item != c.item then throw .wrongReceipt
     let some a := s.atOld.lookup original | throw .unsupportedRemittance
     if r.quantity > a.credited+a.misdirected then throw .unsupportedRemittance

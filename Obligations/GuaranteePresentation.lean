@@ -64,14 +64,25 @@ def Times.both (a b : Times) : Times := ⟨later a.sent b.sent, match a.arrived,
   | .atTime x,.atTime y => .atTime (later x y)
   | _,_ => .unknown⟩
 
-/-- Повторная копия может подтвердить доставку. Если доставка первого
-экземпляра спорна и он мог прийти раньше, точное начало срока остаётся открытым. -/
-private def Times.either (a b : Times) : Times := ⟨earlier a.sent b.sent, match a.arrived,b.arrived with
-  | .waiting,x | x,.waiting => x
-  | .atTime x,.atTime y => .atTime (earlier x y)
-  | .atTime x,.unknown => if b.sent.before x then .unknown else .atTime x
-  | .unknown,.atTime y => if a.sent.before y then .unknown else .atTime y
-  | .unknown,.unknown => .unknown⟩
+/-- Три независимых минимума по повторным копиям одного документа. -/
+private structure Copies where
+  sent : Option Moment := none
+  received : Option Moment := none
+  unprovedFrom : Option Moment := none
+
+private def Copies.add (copies : Copies) (copy : Times) : Copies :=
+  let update := fun (old : Option Moment) (stamp : Moment) => some (old.elim stamp (earlier stamp))
+  let next := {copies with sent := update copies.sent copy.sent}
+  match copy.arrived with
+  | .atTime got => {next with received := update copies.received got}
+  | .unknown => {next with unprovedFrom := update copies.unprovedFrom copy.sent}
+  | .waiting => next
+
+private def Copies.first (copies : Copies) : Option Times := copies.sent.map fun sent =>
+  let arrival := match copies.received with
+    | some got => if copies.unprovedFrom.any (·.before got) then .unknown else .atTime got
+    | none => if copies.unprovedFrom.isSome then .unknown else .waiting
+  ⟨sent, arrival⟩
 
 def Times.filed (times : Times) : DeadlineRule → Arrival
   | .dispatch => .atTime times.sent
@@ -210,19 +221,19 @@ private def Packet.containsNeed [DecidableEq Key] (p : Packet Key Party) (need :
 private def cover [DecidableEq Key] (main : Packet Key Party) (packets : List (Packet Key Party)) (need : Need Key)
     (rule : DeadlineRule) (asOf : Commencement.When) : Except Issue (Option Times) := do
   if main.containsNeed need = some true then return some (← main.times rule asOf)
-  let mut found : Option Times := none
+  let mut copies : Copies := {}
   let mut possible : List (Packet Key Party) := []
   for packet in packets do
     match packet.containsNeed need with
     | some true =>
-      let present ← packet.times rule asOf
-      found := some (found.elim present (·.either present))
+      copies := copies.add (← packet.times rule asOf)
     | some false => pure ()
     | none => possible := packet :: possible
+  let known := copies.first
   for packet in possible do
-    let some known := found | throw .inventory
-    if known.either (← packet.times rule asOf) != known then throw .inventory
-  return found
+    if known.isNone then throw .inventory
+    if (copies.add (← packet.times rule asOf)).first != known then throw .inventory
+  return known
 
 private def Filing.assemble [DecidableEq Key] (f : Filing Key Party) (p : Policy Key)
     (packets : List (Packet Key Party)) (asOf : Commencement.When) : Except Issue (Record Key) := do

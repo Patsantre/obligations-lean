@@ -122,6 +122,10 @@ private def calendar (claim : Claim Party) (d : Duty String Party) (isActive : B
     if let some due := day then return [⟨adjust due,s.units⟩]
     return early.toList.map (fun m => ⟨later s.opens m,s.units⟩)
 
+/-- Сроки активного требования с учётом установленного специального основания. -/
+def Notice.activeCalendar (n : Notice Party) (d : Duty String Party) :=
+  calendar n.active d true (n.activeEarlyByLaw.map Prod.snd)
+
 private structure Stage (Party : Type) where
   notice : Notice Party
   permitted : Option Bool
@@ -146,7 +150,7 @@ private def Notice.stages [DecidableEq Party] (n : Notice Party) (b : Book Strin
   if delivered.before start then return []
   let activeScope ← a.range n.active.extent
   let passiveScope ← p.range n.passive.extent
-  let aa ← calendar n.active a true (n.activeEarlyByLaw.map Prod.snd)
+  let aa ← n.activeCalendar a
   let pp ← calendar n.passive p false (n.passiveEarly.map Prod.snd)
   let dates := ((aa ++ pp).map (fun x => later start x.when)).eraseDups
   let mut out := []
