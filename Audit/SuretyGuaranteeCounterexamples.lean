@@ -127,11 +127,14 @@ theorem reviewUsesEvidenceAvailableOnDate :
     let later := extra (some true) [annex]
     let future := {later with additions := later.additions.map fun p =>
       {p with sent := atDay 27, delivery := .received (atDay 28)}}
-    let uncertain := extra none []
+    let incompleteInventory := fun linked docs =>
+      let f := extra linked docs
+      {f with additions := f.additions.map fun p => {p with inventoryKnown := false}}
     reviewDates future = reviewDates claim ∧
-    reviewDates {uncertain with additions := uncertain.additions.map fun p =>
-      {p with inventoryKnown := false}} = .error .enclosuresUnproved := by
-  exact ⟨rfl, rfl⟩
+    reviewDates (incompleteInventory none []) = .error .enclosuresUnproved ∧
+    reviewDates (incompleteInventory (some true) []) = .error .enclosuresUnproved ∧
+    reviewDates (incompleteInventory (some true) [annex]) = .ok (some (25, 26, 30)) := by
+  repeat' first | apply And.intro | rfl
 
 private def second : Filing String String :=
   {claim with main := {claim.main with demand := "Т2"}, requested := 5000}
