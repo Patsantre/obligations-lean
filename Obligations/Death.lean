@@ -31,6 +31,15 @@ structure Bond (Party : Type) where
 private def known (id : String) (x : Option Bool) : Except (Damages.Issue String) Bool :=
   x.elim (.error (.factNeeded id)) pure
 
+/-- Первое установленное основание личного характера исполнения. Если оба
+основания опровергнуты, общий отрицательный вывод известен с более поздней даты. -/
+private def Bond.personalEvidence (b : Bond Party) : Evidence :=
+  match b.requiresPerson, b.otherwiseInseparable with
+  | .decided true x, .decided true y => .decided true (if x.before y then x else y)
+  | .decided true x, _ | _, .decided true x => .decided true x
+  | .decided false x, .decided false y => .decided false (if x.before y then y else x)
+  | _, _ => .pending
+
 def Event.status [DecidableEq Party] (e : Event Party) (bond : Bond Party) (cut asOf : Moment) :
     Except (Damages.Issue String) Status := do
   if asOf.before cut then throw .chronology
@@ -39,7 +48,7 @@ def Event.status [DecidableEq Party] (e : Event Party) (bond : Bond Party) (cut 
   if let .decided true stamp := e.deathProved then
     if stamp.before e.when then throw .chronology
   if !(← known e.id (e.deathProved.atTime asOf)) then return .original
-  let personal := Discharge.anyOf [bond.requiresPerson.atTime asOf,bond.otherwiseInseparable.atTime asOf]
+  let personal := bond.personalEvidence.atTime asOf
   return if ← known e.id personal then .personallyEnded else .passes
 
 /-- Запись ст. 418 касается только личного предоставления. На переходящий
@@ -54,7 +63,7 @@ def Event.personalBook [DecidableEq Party] (e : Event Party) (bond : Bond Party)
     let d ← b.findDuty bond.key
     if e.when.before d.case.schedule.opens then throw .chronology
     let row : Record String Party := ⟨bond.key,e.id,e.when,.whole,e.deathProved,
-      .event (.code "418") (finding (some true) asOf)⟩
+      .event (.code "418") bond.personalEvidence⟩
     if b.records.any (fun x => x.id == row.id && x.target == row.target && x != row) then throw (.conflictingEntry e.id)
     return {book with records := (row :: book.records).eraseDups}
 

@@ -1,5 +1,4 @@
 import Obligations.Discharge
-import Obligations.PaymentComponents
 
 /-! Сарбаш, гл. 6, § 9, с. 325–327. Одно установленное семейство требований
 одного кредитора к одному должнику. Отдельно задаются дата оценки и дата,
@@ -10,65 +9,9 @@ open Damages (Issue)
 open Surety (Moment)
 open ClaimTransfer.Statutory (Evidence)
 variable {Party : Type}
-abbrev Key (Party : Type) := Target String Party
 
 private def later (x y : Moment) := if x.before y then y else x
 private def earlier (x y : Moment) := if x.before y then x else y
-
-structure Objection (Party : Type) where
-  release : String
-  sender : Party
-  addressedTo : Party
-  sent : Moment
-  /-- Доказано направление кредитору, в том числе устное волеизъявление. -/
-  dispatched : Evidence
-
-structure Notice (Party : Type) where
-  sent : Moment
-  delivery : UnilateralExercise.Delivery
-  order : Nat := 0
-  receivedAsStated : Evidence
-  /-- Последний момент разумного срока установлен для конкретного дела. -/
-  replyUntil : Moment
-  objections : List (Objection Party) := []
-  checkedThrough : Moment
-
-inductive Formation (Party : Type) where
-  | signed (when : Moment) (debtorAgreed : Evidence)
-  | byNotice (n : Notice Party)
-
-inductive Statement where | release | onlyWithdrawSuit | onlyLowerFutureRate deriving DecidableEq
-
-structure MoneyParts (Party : Type) where
-  costs : Option (Key Party) := none
-  interest : Option (Key Party) := none
-  principal : Key Party
-  /-- Один квалифицированный вид санкции, следующий за основным долгом. -/
-  sanction : Option (Key Party) := none
-  order : PaymentComponents.Priority := PaymentComponents.statutory
-
-inductive Coverage (Party : Type) where
-  | wholeFamily
-  | named (legs : List (Leg String Party))
-  | sum (amount : Nat) (parts : MoneyParts Party)
-
-structure Release (Party : Type) where
-  id : String
-  main : Key Party
-  accessories : List (Key Party) := []
-  formation : Formation Party
-  statement : Statement := .release
-  creditorAssented : Evidence
-  /-- Идентификация обязанности, полномочия отчуждающего её кредитора и форма. -/
-  otherwiseValid : Evidence
-  thirdPartyRightsIntact : Evidence
-  /-- Установленная воля подарить освобождение. Выгода в другом договоре
-  может учитываться при установлении этой воли. -/
-  donativeIntent : Evidence
-  giftPermitted : Evidence
-  coverage : Coverage Party := .wholeFamily
-  /-- Согласованное условие: полное исполнение указанной обязанности к сроку. -/
-  conditionalOnPayment : Option (Key Party × Moment) := none
 
 inductive Status where
   | noRelease | notYetEffective | objected | ineffective | conditionOpen | conditionFailed
@@ -134,13 +77,10 @@ structure Result (Party : Type) where
   effective : Option Moment
   book : Book String Party
 
-/-- Повторная оценка уведомления производится по исходной истории. При
-своевременном возражении в книге исчезает само основание прощения. -/
-def Release.apply [DecidableEq Party] (a : Release Party) (base : Book String Party) (cut asOf : Moment) :
-    Except (Issue String) (Result Party) := do
+private def Release.activation [DecidableEq Party] (a : Release Party) (base : Book String Party)
+    (cut asOf : Moment) : Except (Issue String) (Status × Option Moment) := do
   if asOf.before cut then throw .chronology
-  let b := base.throughDate cut
-  let stop := fun status => Result.mk status none b
+  let stop := fun status => (status, none)
   if a.statement != .release then return stop .noRelease
   let (start,consent) ← match a.formation with
     | .signed when vote => do
@@ -164,7 +104,7 @@ def Release.apply [DecidableEq Party] (a : Release Party) (base : Book String Pa
   | some false => return stop .ineffective
   | none => throw (.factNeeded a.id)
   | some true => pure ()
-  let family := (a.main :: a.accessories).eraseDups
+  let family := a.main :: a.accessories
   if a.main.debtor == a.main.creditor || family.any (fun k =>
       k.debtor != a.main.debtor || k.creditor != a.main.creditor) then throw .scope
   let mut effective := start
@@ -173,6 +113,15 @@ def Release.apply [DecidableEq Party] (a : Release Party) (base : Book String Pa
     let some paid ← fullPayment base condition (earlier cut byTime) asOf
       | return stop (if cut.before byTime then .conditionOpen else .conditionFailed)
     effective := later start paid
+  return (consent, some effective)
+
+private def Release.post [DecidableEq Party] (a : Release Party) (base : Book String Party) (cut asOf : Moment) :
+    Except (Issue String) (Result Party) := do
+  let b := base.throughDate cut
+  let stop := fun status => Result.mk status none b
+  let (consent, date) ← a.activation base cut asOf
+  let some effective := date | return stop consent
+  let family := (a.main :: a.accessories).eraseDups
   let requested := match a.coverage with
     | .named legs => legs
     | _ => family.map (fun k => Leg.mk k .whole none)
@@ -181,10 +130,11 @@ def Release.apply [DecidableEq Party] (a : Release Party) (base : Book String Pa
     let duty ← base.findDuty leg.target
     let scope ← duty.range leg.extent
     let h ← base.history leg.target effective asOf
-    if h.schedule.opens == effective || a.conditionalOnPayment.any (fun x => x.1 == leg.target) then continue
-    let before ← h.position scope effective asOf .beforeEvent
+    if a.conditionalOnPayment.any (fun x => x.1 == leg.target) then continue
+    let before ← if h.schedule.opens == effective then pure (scope.hi - scope.lo)
+      else (h.position scope effective asOf .beforeEvent).map (·.outstanding)
     let now ← h.position scope effective asOf
-    if before.outstanding != now.outstanding then throw .chronology
+    if before != now.outstanding then throw .chronology
   let legs ← match a.coverage with
     | .wholeFamily => pure (family.map (fun k => ⟨k,.whole,none⟩))
     | .named parts => do
@@ -196,7 +146,7 @@ def Release.apply [DecidableEq Party] (a : Release Party) (base : Book String Pa
   let pact : Pact String Party := {
     id := a.id,left := a.main.creditor,right := a.main.debtor,
     effective,leftAssented := a.creditorAssented,rightAssented := finding (some true) asOf,
-    lawful := finding (a.permitted asOf) asOf,consistentWithNature := a.otherwiseValid,legs}
+    lawful := finding (a.permitted asOf) asOf,consistentWithNature := a.otherwiseValid,legs,fromRelease := true}
   if legs.isEmpty then return stop .noOutstanding
   pact.validate base
   let mut live := false
@@ -209,14 +159,14 @@ def Release.apply [DecidableEq Party] (a : Release Party) (base : Book String Pa
 /-- Две встречные взаимозависимые оговорки подписаны в одном соглашении.
 При недействительности любой оговорки обе обязанности остаются в книге.
 Частичная действительность требует отдельного толкования условий. -/
-def mutualRelease [DecidableEq Party] (id : String) (a z : Release Party) (base : Book String Party)
+private def postMutual [DecidableEq Party] (id : String) (a z : Release Party) (base : Book String Party)
     (cut asOf : Moment) : Except (Issue String) (Result Party) := do
   let .signed date _ := a.formation | throw .scope
   let .signed other _ := z.formation | throw .scope
   if date != other || a.main.debtor != z.main.creditor || a.main.creditor != z.main.debtor ||
       a.conditionalOnPayment.isSome || z.conditionalOnPayment.isSome then throw .scope
-  let first ← a.apply base cut asOf
-  let second ← z.apply base cut asOf
+  let first ← a.post base cut asOf
+  let second ← z.post base cut asOf
   let stop := fun status => Result.mk status none (base.throughDate cut)
   if cut.before date then return stop .notYetEffective
   if first.status == .ineffective || second.status == .ineffective then return stop .ineffective
@@ -228,5 +178,54 @@ def mutualRelease [DecidableEq Party] (id : String) (a z : Release Party) (base 
   let combined := {x with id,legs := x.legs ++ y.legs}
   combined.validate base
   return ⟨.confirmed,some date,{first.book with pacts := combined :: base.pacts}⟩
+
+private def Document.post [DecidableEq Party] (doc : Document Party String)
+    (b : Book String Party) (cut asOf : Moment) :=
+  match doc with
+  | .single a => a.post b cut asOf
+  | .mutual id a z => postMutual id a z b cut asOf
+
+/-- Для условного прощения важен день полной оплаты. Последующее при
+пересчёте прощение части этого долга может исключить такую оплату.
+Поэтому условие проверяем ещё раз по книге в момент проводки. -/
+private def Document.orderDate [DecidableEq Party] (doc : Document Party String)
+    (b : Book String Party) (cut asOf : Moment) : Except (Issue String) Moment := do
+  match doc with
+  | .single a =>
+    let (_, effective) ← a.activation b cut asOf
+    return effective.getD cut
+  | .mutual _ a _ =>
+    let .signed date _ := a.formation | throw .scope
+    return date
+
+/-- Пересчёт из исходных документов в порядке их действия. Ранее рассчитанные
+денежные части заменяются, а платежи и соглашения по другим основаниям сохраняются. -/
+private def Document.apply [DecidableEq Party] (doc : Document Party String)
+    (b : Book String Party) (cut asOf : Moment) : Except (Issue String) (Result Party) := do
+  if asOf.before cut then throw .chronology
+  if b.releases.any (fun old => old.id == doc.id && old != doc) then throw (.conflictingEntry doc.id)
+  let docs := (doc :: b.releases).eraseDups
+  let priorIds := b.releases.map Document.id
+  let source := {b with pacts := b.pacts.filter (fun p => !(p.fromRelease && priorIds.contains p.id)), releases := []}
+  if source.pacts.any (·.id == doc.id) then throw (.conflictingEntry doc.id)
+  let dated : List (Moment × Document Party String) ← docs.mapM fun d => do return (← d.orderDate source cut asOf, d)
+  let ordered := dated.foldr (Delay.orderedInsert (fun x y => x.1.before y.1)) []
+  let mut book := source
+  let mut status := Status.noRelease
+  let mut effective := none
+  for (_, d) in ordered do
+    let r ← d.post book cut asOf
+    book := r.book
+    if d.id == doc.id then
+      status := r.status
+      effective := r.effective
+  return ⟨status, effective, {book with releases := docs}⟩
+
+def Release.apply [DecidableEq Party] (a : Release Party) (base : Book String Party) (cut asOf : Moment) :=
+  (Document.single a).apply base cut asOf
+
+def mutualRelease [DecidableEq Party] (id : String) (a z : Release Party) (base : Book String Party)
+    (cut asOf : Moment) :=
+  (Document.mutual id a z).apply base cut asOf
 
 end Obligations.Forgiveness

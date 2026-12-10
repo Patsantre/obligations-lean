@@ -20,6 +20,7 @@ structure Priority where
   second : OrdinaryPart
   third : OrdinaryPart
   different : first ≠ second ∧ second ≠ third ∧ first ≠ third
+  deriving DecidableEq
 
 def statutory : Priority := ⟨.costs, .useInterest, .principal, by decide⟩
 

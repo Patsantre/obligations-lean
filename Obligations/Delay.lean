@@ -150,6 +150,8 @@ structure Interruption (Key : Type) where
   part : Portion
   starts : Moment
   resumes : Option Moment
+  /-- Установлено исключение, окончательно препятствующее восстановлению. -/
+  revivalExcluded : Bool := false
   deriving DecidableEq
 
 def Interruption.active (x : Interruption Key) (time : Moment) (side : Side) :=
@@ -182,7 +184,7 @@ structure Position where
 private def intersect (a b : Portion) : Portion := ⟨max a.lo b.lo,min a.hi b.hi⟩
 private def size (p : Portion) := p.hi-p.lo
 
-private def orderedInsert (before : α → α → Bool) (x : α) : List α → List α
+def orderedInsert (before : α → α → Bool) (x : α) : List α → List α
   | [] => [x]
   | y :: ys => if before x y then x :: y :: ys else y :: orderedInsert before x ys
 
@@ -243,7 +245,8 @@ private def creditedParts [DecidableEq Key] [DecidableEq Party] (c : Case Key Pa
   return credited
 
 def Case.position [DecidableEq Key] [DecidableEq Party] (c : Case Key Party)
-    (part : Portion) (cut asOf : Moment) (side := Side.atEvent) : Except (Issue Key) Position := do
+    (part : Portion) (cut asOf : Moment) (side := Side.atEvent)
+    (includeRestorable := false) : Except (Issue Key) Position := do
   let b := c.schedule
   if asOf.before cut then throw .chronology
   if b.completeThrough.before cut then throw .incomplete
@@ -279,7 +282,10 @@ def Case.position [DecidableEq Key] [DecidableEq Party] (c : Case Key Party)
         | some true => throw (.conflictingEntry e.id)
         | none => throw (.factNeeded e.id)
         | some false => pure ()
-    let unavailable := (c.interruptions.filter (·.active cut side)).map (·.part)
+    -- Для гибели вещи проверяем также временно выбывшие единицы. Платежи
+    -- и поставки по-прежнему распределяются с учётом запретов на их даты.
+    let unavailable := (c.interruptions.filter (fun w =>
+      w.active cut side && (!includeRestorable || w.revivalExcluded))).map (·.part)
     ended := ended ++ unavailable ++ (← creditedParts c confirmed cut side .beforeEvent)
     let possible := confirmed ++ uncertainEnds
     let upper := possible.map (·.part) ++ unavailable ++ (← creditedParts c possible cut side .atEvent)
@@ -325,13 +331,13 @@ def Case.whole (c : Case Key Party) : Portion := ⟨0,c.schedule.units⟩
 границами адресных прекращений платёж из графика погашает начальный отрезок.
 Число проверок зависит от количества событий, а не от номинала долга. -/
 def Case.openParts [DecidableEq Key] [DecidableEq Party] (c : Case Key Party) (p : Portion)
-    (cut asOf : Moment) (side := Side.atEvent) : Except (Issue Key) (List Portion) := do
-  let _ ← c.position p cut asOf side
+    (cut asOf : Moment) (side := Side.atEvent) (includeRestorable := false) : Except (Issue Key) (List Portion) := do
+  let _ ← c.position p cut asOf side includeRestorable
   let cuts := (c.ends.filter (fun e => e.ref == c.schedule.ref && side.reached cut e.when)).map (·.part) ++
     c.interruptions.map (·.part)
   let mut live := []
   for q in p.pieces cuts (fun _ => true) do
-    let n := (← c.position q cut asOf side).outstanding
+    let n := (← c.position q cut asOf side includeRestorable).outstanding
     if n > 0 then live := orderedInsert (fun x y => x.lo < y.lo) ⟨q.hi-n,q.hi⟩ live
   let mut merged : List Portion := []
   for q in live do

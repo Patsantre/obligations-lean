@@ -75,6 +75,12 @@ structure Result (Party : Type) where
 private def known (id : String) (fact : Option Bool) : Except (Issue String) Bool :=
   fact.elim (.error (.factNeeded id)) pure
 
+private def Loss.recordExtinction [DecidableEq Party] (e : Loss Party) (book : Book String Party)
+    (asOf : Moment) : Except (Issue String) (Book String Party) := do
+  let row : Record String Party := ⟨e.target,e.id,e.when,e.extent,e.occurred,.event (.code "416.1") (finding (some true) asOf)⟩
+  if book.records.any (fun r => r.target == row.target && r.id == row.id && r != row) then throw (.conflictingEntry e.id)
+  return {book with records := (row :: book.records).eraseDups}
+
 /-- Перечень частей, остававшихся предметом обязательства при утрате.
 Уже переданные вещи и ранее прощённые доли в него не входят. -/
 def Loss.apply [DecidableEq Party] (e : Loss Party) (base : Book String Party) (cut asOf : Moment) :
@@ -88,9 +94,18 @@ def Loss.apply [DecidableEq Party] (e : Loss Party) (base : Book String Party) (
   let p ← d.range e.extent
   if !d.case.schedule.opens.before e.when then throw .chronology
   let h ← base.history e.target e.when asOf
-  let parts ← h.openParts p e.when asOf
-  if parts != (← h.openParts p e.when asOf .beforeEvent) then throw .chronology
-  if parts.isEmpty then return initial
+  let parts ← h.openParts p e.when asOf (includeRestorable := true)
+  if parts != (← h.openParts p e.when asOf .beforeEvent (includeRestorable := true)) then throw .chronology
+  if parts.isEmpty then
+    -- Позже внесённый запрет может изменить адрес ранее проведённой
+    -- без назначения поставки. Сохраняем доказанную безусловную гибель
+    -- вещи, даже когда сейчас весь её диапазон уже зачтён как поставленный.
+    if h.schedule.paid.any (fun x => x.amount > 0 && x.when.before e.when) then
+      if let .assessed risk := e.debtorRisk then
+        if e.means.possible asOf == some false && e.means.permanent.atTime asOf == some true &&
+            Discharge.anyOf ([risk,e.otherCreditorRisk,e.creditorCausedByFault].map (·.atTime asOf)) == some false then
+          return {initial with book := ← e.recordExtinction b asOf}
+    return initial
   if ← known e.id (e.means.possible asOf) then return {initial with status := .stillPossible}
   if !(← known e.id (e.means.permanent.atTime asOf)) then
     if let some (time,proof) := e.removed then
@@ -120,9 +135,7 @@ def Loss.apply [DecidableEq Party] (e : Loss Party) (base : Book String Party) (
   let creditor ← known e.id (Discharge.anyOf [e.otherCreditorRisk.atTime asOf,e.creditorCausedByFault.atTime asOf])
   if debtor || creditor then return {initial with
     status := .riskRemains,affected := parts,debtorAnswers := debtor,creditorAnswers := creditor}
-  let row : Record String Party := ⟨e.target,e.id,e.when,e.extent,e.occurred,.event (.code "416.1") (finding (some true) asOf)⟩
-  if b.records.any (fun r => r.target == row.target && r.id == row.id && r != row) then throw (.conflictingEntry e.id)
-  return {initial with book := {b with records := (row :: b.records).eraseDups},status := .extinguished,affected := parts}
+  return {initial with book := ← e.recordExtinction b asOf, status := .extinguished, affected := parts}
 
 /-- Постоянная утрата попадает в историю исполнения для главы 5, в том
 числе когда сторона по-прежнему отвечает деньгами за невозможность. -/

@@ -4,4 +4,5 @@ open Lake DSL
 package «obligations»
 
 @[default_target]
-lean_lib Obligations
+lean_lib Obligations where
+  roots := #[`Obligations, `Audit.Counterexamples]

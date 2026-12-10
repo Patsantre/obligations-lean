@@ -96,16 +96,16 @@ def Ban.assess [DecidableEq Party] (a : Ban Party) (base : Book String Party) (c
     if lift.effective.before a.starts then throw .chronology
     if !cut.before lift.effective then
       if ← known a.id (lift.dulyLifted.atTime asOf) then resumes := some lift.effective
-  let window : Delay.Interruption String := ⟨a.id,scope,a.starts,resumes⟩
+  let window : Delay.Interruption String := {id := a.id, part := scope, starts := a.starts, resumes}
   if ← known a.id (a.causedByDebtorWrong.atTime asOf) then
     return ⟨if resumes.isSome then .prohibitionLifted else .retainedForWrongdoing,none,some window⟩
   if resumes.isNone then return ⟨.extinguished,some window,some window⟩
   let noRevival := Discharge.anyOf [a.agreementExcludesRevival.atTime asOf,a.natureExcludesRevival.atTime asOf]
   if noRevival == some true then
-    let final := {window with resumes := none}
+    let final := {window with resumes := none, revivalExcluded := true}
     return ⟨.excludedByTermsOrNature,some final,some final⟩
   if ← a.refused asOf then
-    let final := {window with resumes := none}
+    let final := {window with resumes := none, revivalExcluded := true}
     return ⟨.creditorRefused,some final,some final⟩
   if noRevival == none then throw (.factNeeded a.id)
   return ⟨.restored,some window,some window⟩

@@ -1,5 +1,4 @@
-import Obligations.DelayRemedies
-import Obligations.UnilateralExercise
+import Obligations.ForgivenessTerms
 import Obligations.BankPayment
 
 /-! Сарбаш, гл. 6, §§ 1–2, с. 310–315. Ключ указывает одну обязанность
@@ -12,13 +11,6 @@ open Subsidiary (Portion)
 open Damages (Issue)
 variable {Key Party Act : Type}
 
-structure Target (Key Party : Type) where
-  contract : Key
-  duty : Key
-  debtor : Party
-  creditor : Party
-  deriving DecidableEq
-
 def Target.ofRef (r : Damages.Ref Key Party) : Target Key Party := ⟨r.contract,r.duty,r.debtor,r.creditor⟩
 
 structure Duty (Key Party : Type) where
@@ -26,8 +18,6 @@ structure Duty (Key Party : Type) where
   divisible : Bool
 
 def Duty.target (d : Duty Key Party) := Target.ofRef d.case.schedule.ref
-
-inductive Extent where | whole | part (range : Portion) deriving DecidableEq
 
 def Duty.range (d : Duty Key Party) (extent : Extent) : Except (Issue Key) Portion :=
   let whole := d.case.whole
@@ -126,13 +116,6 @@ structure Proof (Key Party : Type) where
   authenticAndRelevant : Evidence
   deriving DecidableEq
 
-structure Leg (Key Party : Type) where
-  target : Target Key Party
-  extent : Extent
-  /-- Отдельный пункт для непоследовательных частей одной обязанности. -/
-  entry : Option Key := none
-  deriving DecidableEq
-
 structure Pact (Key Party : Type) where
   id : Key
   left : Party
@@ -143,6 +126,8 @@ structure Pact (Key Party : Type) where
   lawful : Evidence
   consistentWithNature : Evidence
   legs : List (Leg Key Party)
+  /-- Проводка, рассчитанная по исходному документу из Book.releases. -/
+  fromRelease : Bool := false
   deriving DecidableEq
 
 def Pact.binding (p : Pact Key Party) (asOf : Moment) := Delay.together
@@ -153,6 +138,7 @@ structure Book (Key Party : Type) where
   records : List (Record Key Party) := []
   proofs : List (Proof Key Party) := []
   pacts : List (Pact Key Party) := []
+  releases : List (Forgiveness.Document Party Key) := []
 
 /-- Срез книги сохраняет для каждой обязанности проверенную границу истории. -/
 def Book.throughDate (b : Book Key Party) (cut : Moment) : Book Key Party :=
