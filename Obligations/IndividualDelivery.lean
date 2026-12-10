@@ -310,6 +310,7 @@ def Roster.money {PaymentAct : Type} [DecidableEq Key] [DecidableEq Party] (r : 
   let m := c.matter
   let f := m.file
   if ref != m.breach.ref || m.contract != ref.contract || m.principalDuty != ref.duty then throw .scope
+  if f.completeThrough.before cut then throw (.damages .incomplete)
   if c.substituteHeads.any (fun id => !f.heads.any (·.id == id)) then throw .scope
   let instead ← c.wantsMoney cut asOf
   if instead then
@@ -319,15 +320,27 @@ def Roster.money {PaymentAct : Type} [DecidableEq Key] [DecidableEq Party] (r : 
     | .pending => false | .fulfilled event => event.day ≤ cut.day
   let previous := f.receipts.filter (fun row => row.ref == ref && !cut.before row.when &&
     row.credit == .paidDamages && row.amount > 0 && c.substitutePayments.contains row.id)
-  let mut withValue := instead && !done
-  if withValue then
-    if (← r.conveyance ref c.right c.arose cut asOf true) == some .alreadyDelivered then withValue := false
-  if withValue then return ← (f.award (some m.breach) cut asOf pay).mapError Issue.damages
+  let award := fun (file : File Key Party) =>
+    (PenaltyRecovery.award file m.breach m.sanction m.lossRule
+      (m.lossChoices.getD ⟨f.completeThrough,[]⟩) cut asOf pay).mapError Issue.damages
+  let withValue : Except (Issue Key) Bool :=
+    if done then .ok false
+    else if instead then .ok true
+    else if c.substituteHeads.isEmpty && previous.isEmpty then .ok false
+    else ((m.byCompensation cut asOf).map Option.isSome).mapError Issue.prior
+  -- После полного возмещения учитываем вместе стоимость и погасивший её платёж.
+  -- Подтверждённая передача исключает стоимость и при споре о компенсации.
+  if withValue.toOption != some false then
+    if (← r.conveyance ref c.right c.arose cut asOf true) != some .alreadyDelivered then
+      if ← withValue then return ← award f
   if !previous.isEmpty then throw (.damages .incompatibleCredit)
   let independent := {f with
     heads := f.heads.filter (fun h => !c.substituteHeads.contains h.id)
+    creditorConduct := f.creditorConduct.filter (fun review => match review.target with
+      | .head id => review.ref != ref || !c.substituteHeads.contains id | _ => true)
+    prior404 := f.prior404.filter (fun entry => !c.substituteHeads.contains entry.1)
     receipts := f.receipts.filter (fun p => match p.credit with
       | .restored id => !c.substituteHeads.contains id | _ => true)}
-  (independent.award (some m.breach) cut asOf pay).mapError Issue.damages
+  award independent
 
 end Obligations.Damages.IndividualDelivery

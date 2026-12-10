@@ -68,6 +68,9 @@ structure Matter (Key Party Act : Type) where
   refusal : Option (Refusal Key Party) := none
   substitute : Option (Substitute Key) := none
   ending : Option (Cover.Ending Key Party) := none
+  /-- Дата, к которой прямо отнесён вывод о достаточности состава потерь.
+  По умолчанию вывод охватывает состав потерь на дату его установления. -/
+  coverageFrom : Option Moment := none
 
 private def established (e : Evidence) (asOf : Moment) (missing : Issue Key) : Except (Issue Key) Bool :=
   (e.atTime asOf).elim (.error missing) pure
@@ -96,7 +99,8 @@ private def Matter.bySubstitute [DecidableEq Key] [DecidableEq Party] (m : Matte
     (cut asOf : Moment) : Except (Issue Key) (Option Reason) := do
   let some s := m.substitute | return none
   if s.target != m.target || cut.before s.agreed then return none
-  let rows ← (m.file.entries cut asOf (· == .paidPenalty)).mapError Issue.damages
+  let through := if m.file.completeThrough.before cut then m.file.completeThrough else cut
+  let rows ← (m.file.entries through asOf (· == .paidPenalty)).mapError Issue.damages
   let paid := rows.filter (fun row => s.payments.contains row.id && !row.when.before s.agreed)
   if sumCredits paid .paidPenalty < s.required then return none
   if ← established s.applicable asOf .terms then return some .agreedSubstitute
@@ -111,7 +115,14 @@ private def Matter.byEnding [DecidableEq Key] [DecidableEq Party] (m : Matter Ke
   if asOf.before e.known then throw .terms
   return some .contractEnded
 
-private def Matter.byCompensation [DecidableEq Key] [DecidableEq Party] (m : Matter Key Party Act)
+private def Matter.coverageStart (m : Matter Key Party Act) (known : Moment) : Moment :=
+  let heads := m.file.heads.filter (fun h => h.attributable.atTime known != some false)
+  let income := m.file.infringerIncome.filter (fun g => g.attributable.atTime known != some false)
+  m.coverageFrom.getD <|
+    (heads.map Head.arises ++ (income.map Gain.earned).toList).foldl
+      (fun last t => if last.before t && !known.before t then t else last) m.file.ref.occurred
+
+private def Matter.compensationAt [DecidableEq Key] [DecidableEq Party] (m : Matter Key Party Act)
     (cut asOf : Moment) : Except (Issue Key) (Option Reason) := do
   if !m.file.receipts.any (fun r => r.ref == m.file.ref && !cut.before r.when &&
       r.amount > 0 && r.credit != .paidInterest395) then return none
@@ -124,12 +135,55 @@ private def Matter.byCompensation [DecidableEq Key] [DecidableEq Party] (m : Mat
   let rows ← (m.file.entries cut asOf (fun c => c != .paidInterest395)).mapError Issue.damages
   if !(rows.any (·.amount > 0)) then return none
   let choices := m.lossChoices.getD ⟨m.file.completeThrough,[]⟩
-  let balances := fun file => (PenaltyRecovery.assess file (some m.breach) m.sanction m.lossRule choices cut asOf).mapError Issue.damages
+  let balances := fun (file : File Key Party) =>
+    if file.penalty.isSome && m.sanction.usesFiledTerms m.lossRule choices then
+      (file.award (some m.breach) cut asOf (fun _ n => n)).map (fun a =>
+        PenaltyRecovery.Rights.payable (.ok a.penalty) (.ok a.damages)) |>.mapError Issue.damages
+    else (PenaltyRecovery.assess file (some m.breach) m.sanction m.lossRule choices cut asOf).mapError Issue.damages
   let .payable fine loss ← balances m.file | return none
   if (← fine.mapError Issue.damages) > 0 || (← loss.mapError Issue.damages) > 0 then return none
   let .payable grossFine grossLoss ← balances {m.file with receipts := []} | return none
   if (← grossFine.mapError Issue.damages) + (← grossLoss.mapError Issue.damages) == 0 then return none
-  if ← established m.coversPerformance asOf .coverage then return some .compensation
+  let .decided sufficient known := m.coversPerformance | throw .coverage
+  if asOf.before known then throw .coverage
+  if !sufficient then return none
+  let effective := m.coverageStart known
+  if m.coverageFrom.any (fun t => t.before m.file.ref.occurred || known.before t) then throw .chronology
+  return if cut.before effective then none else some .compensation
+
+/-- Полное денежное удовлетворение прекращает обязанность в момент расчёта.
+Проверяем платежи и изменения объёма требования по сведениям, доступным на asOf.
+Новый убыток не отменяет состоявшегося освобождения. -/
+def Matter.byCompensation [DecidableEq Key] [DecidableEq Party] (m : Matter Key Party Act)
+    (cut asOf : Moment) : Except (Issue Key) (Option Reason) := do
+  if asOf.before cut then throw .chronology
+  let through := if m.file.completeThrough.before cut then m.file.completeThrough else cut
+  let payments := m.file.receipts.filter (fun p => p.ref == m.file.ref && !through.before p.when &&
+    p.amount > 0 && p.credit != .paidInterest395)
+  let mut problem := none
+  if !payments.isEmpty then
+    let coverage := match m.coversPerformance with
+      | .decided true known => [m.coverageStart known] | _ => []
+    let dates := [through] ++ coverage ++ payments.map Receipt.when ++ m.file.heads.map Head.arises ++
+      (m.file.infringerIncome.map Gain.earned).toList ++
+      (m.lossChoices.toList.bind (·.history)).map (·.effective) ++
+      ((m.file.limitTerms.bind (·.clause)).map (·.agreed)).toList ++
+      m.file.creditorConduct.map (·.throughTime) ++ (m.file.penalty.map (·.accruedThrough)).toList ++
+      (m.sanction.review.map (fun r => (⟨r.throughDay,0⟩ : Moment))).toList
+    for date in dates.eraseDups do
+      if through.before date then continue
+      match m.compensationAt date asOf with
+      | .ok (some why) =>
+        -- Две несовместимые версии использованного платежа могут попасть
+        -- на разные даты. Ранний срез не разрешает этот конфликт.
+        if let some p := payments.find? (fun p => !date.before p.when && m.file.receipts.any (fun q =>
+            q.ref == p.ref && q.id == p.id && !through.before q.when && q != p)) then
+          throw (.damages (.conflictingEntry p.id))
+        return some why
+      | .ok none => pure ()
+      | .error why => problem := problem.orElse fun _ => some why
+  if through.before cut then throw .incomplete
+  if let some why := problem then throw why
   return none
 
 /-- Каждый самостоятельный подтверждённый способ освобождения достаточен.
@@ -137,15 +191,14 @@ private def Matter.byCompensation [DecidableEq Key] [DecidableEq Party] (m : Mat
 def Matter.status [DecidableEq Key] [DecidableEq Party] (m : Matter Key Party Act) (cut asOf : Moment) :
     Except (Issue Key) Status := do
   if asOf.before cut || m.performance.asOf != cut.day then throw .chronology
-  if m.file.completeThrough.before cut then throw .incomplete
   let r := m.file.ref
   let duty := m.performance.obligation.duty
   if r != m.breach.ref || m.contract != r.contract || r.debtor != duty.debtor || r.creditor != duty.creditor then throw .scope
   if cut.before r.occurred then return .retained
-  let grounds := [m.byEnding cut asOf,m.byRefusal cut asOf,m.bySubstitute cut asOf,m.byCompensation cut asOf]
+  let grounds := [m.byEnding,m.byRefusal,m.bySubstitute,m.byCompensation]
   let mut unresolved := none
   for g in grounds do
-    match g with
+    match g cut asOf with
     | .ok (some reason) => return .released reason
     | .ok none => pure ()
     | .error why => unresolved := unresolved.orElse fun _ => some why

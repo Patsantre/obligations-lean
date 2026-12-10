@@ -215,14 +215,17 @@ def settleAmounts [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (el
   return ⟨interestLeft, if rule == .offset then applyExcess fine damages else fine,
     applyExcess damages (.ok 0)⟩
 
+private structure Report (Key : Type) where
+  /-- До выбора альтернативной меры суммы относятся к двум разным вариантам. -/
+  rule : Option Penalty.DamagesRule
+  sums : Amounts Key
+
 private def report [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (kind : Kind)
     (choices : Choices Key Party) (amount : Except (Issue Key) Nat) (cut asOf : Moment)
     (otherCover : Except (Issue Key) Nat) (damageEligible : Except (Issue Key) Bool) (withInterest : Bool) :
-    Except (Issue Key) (Except (Issue Key) Nat × Balances Key) := do
+    Except (Issue Key) (Report Key) := do
   let sums := fun rule => settleAmounts f damageEligible rule amount otherCover cut asOf withInterest
-  let payable := fun rule =>
-    let s := sums rule
-    (s.interest, Rights.payable s.penalty s.damages)
+  let payable := fun rule => Report.mk (some rule) (sums rule)
   match kind with
   | .offset => return payable .offset
   | .cumulative => return payable .cumulative
@@ -242,21 +245,21 @@ private def report [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (k
       checkPaid .damages
       checkPaid .penalty
       let loss := sums .chooseLoss
-      return (loss.interest,.alternatives (sums .choosePenalty).penalty loss.damages)
+      return ⟨none,⟨loss.interest,(sums .choosePenalty).penalty,loss.damages⟩⟩
 
 /-- Для подтверждённого нарушения санкция выводится из условия или закона.
 Отсутствие действительной неустойки оставляет обычное требование об убытках. -/
-def assessWithInterest [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (b : Option (Breach Key Party))
+private def assessReport [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (b : Option (Breach Key Party))
     (a : Accrual Key Party) (terms : Option (Terms Key Party)) (choices : Choices Key Party) (cut asOf : Moment)
     (otherCover : Except (Issue Key) Nat) (withInterest := true) :
-    Except (Issue Key) (Except (Issue Key) Nat × Balances Key) := do
-  if !(← f.actionable b cut asOf (forPeriodPenalty := true)) then return (.ok 0,.payable (.ok 0) (.ok 0))
+    Except (Issue Key) (Report Key) := do
+  if !(← f.actionable b cut asOf (forPeriodPenalty := true)) then return ⟨some .chooseLoss,⟨.ok 0,.ok 0,.ok 0⟩⟩
   let damageEligible := f.actionable b cut asOf
   let selected ← a.selected f
   let some tariff := selected | do
     if f.penalty.isSome then throw .scope
     let s := settleAmounts f damageEligible .chooseLoss (.ok 0) otherCover cut asOf withInterest
-    return (s.interest,.payable s.penalty s.damages)
+    return ⟨some .chooseLoss,s⟩
   let mut kind := Kind.offset
   if let some term := terms then
     if term.ref != f.ref then throw .scope
@@ -276,6 +279,38 @@ def assessWithInterest [DecidableEq Key] [DecidableEq Party] (f : File Key Party
       let choice ← choices.atTime f.ref cut asOf
       if choice != some (if prev.rule == .choosePenalty then .penalty else .damages) then throw .electionEvidence
   report f kind choices amount cut asOf otherCover damageEligible withInterest
+
+def assessWithInterest [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (b : Option (Breach Key Party))
+    (a : Accrual Key Party) (terms : Option (Terms Key Party)) (choices : Choices Key Party) (cut asOf : Moment)
+    (otherCover : Except (Issue Key) Nat) (withInterest := true) :
+    Except (Issue Key) (Except (Issue Key) Nat × Balances Key) := do
+  let r ← assessReport f b a terms choices cut asOf otherCover withInterest
+  let rights := if r.rule.isSome then Rights.payable else Rights.alternatives
+  return (r.sums.interest,rights r.sums.penalty r.sums.damages)
+
+def Accrual.usesFiledTerms (a : Accrual Key Party) (terms : Option (Terms Key Party)) (choices : Choices Key Party) :=
+  a.law.isNone && a.clause.isNone && a.review.isNone && a.adjustBase.isNone && terms.isNone && choices.history.isEmpty
+
+/-- Денежные обязанности по уже выбранной мере и фактически оценённые потери.
+При исключительной неустойке оценка размера убытков не требуется. -/
+def award [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (b : Breach Key Party)
+    (a : Accrual Key Party) (terms : Option (Terms Key Party)) (choices : Choices Key Party)
+    (cut asOf : Moment) (pay : Key → Nat → Act) : Except (Issue Key) (Award Party Act) := do
+  -- В прежних делах санкция могла быть задана только готовым судебным расчётом.
+  if a.usesFiledTerms terms choices then
+    return ← f.award (some b) cut asOf pay
+  let r ← assessReport f (some b) a terms choices cut asOf (.ok 0) false
+  let some rule := r.rule | throw .electionEvidence
+  let penalty ← r.sums.penalty
+  let damages ← r.sums.damages
+  let duty := Money.paymentDuty f.ref.debtor f.ref.creditor (pay f.market.currency)
+  let base : Award Party Act := {penalty,damages,penaltyDuty := duty penalty,damagesDuty := duty damages}
+  if rule == .exclusive || rule == .choosePenalty then return base
+  if !(← f.actionable (some b) cut asOf) || (f.boundedDamages 1 cut asOf).toOption == some 0 then return base
+  let receipts ← f.entries cut asOf (fun c => c matches .restored _)
+  let loss ← f.assessLoss receipts cut asOf
+  return {base with actual := loss.actual,profit := loss.profit,restored := loss.restored,
+                    furtherReduction404 := loss.furtherReduction404}
 
 def assess [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (b : Option (Breach Key Party))
     (a : Accrual Key Party) (terms : Option (Terms Key Party)) (choices : Choices Key Party) (cut asOf : Moment)
