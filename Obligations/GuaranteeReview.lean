@@ -146,12 +146,12 @@ private def bundleAt [DecidableEq Key] [DecidableEq Party] (raw : Filing Key Par
   let mut uncertain := false
   let mut extra := []
   for packet in raw.additions.filter raw.related do
+    if !byTime packet.sent asOf || (packet.inventoryKnown && packet.annexes.isEmpty) then continue
     match packet.accompaniesRequest with
     | some false => pure ()
     | none =>
-      if byTime packet.sent asOf then
-        possible := bothArrived possible (← (packet.arrival (.atMoment asOf)).mapError Issue.packet)
-        if !packet.inventoryKnown || !packet.annexes.isEmpty then uncertain := true
+      possible := bothArrived possible (← (packet.arrival (.atMoment asOf)).mapError Issue.packet)
+      uncertain := true
     | some true =>
       arrived := bothArrived arrived (← (packet.arrival (.atMoment asOf)).mapError Issue.packet)
       extra := extra ++ [packet]

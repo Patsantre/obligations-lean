@@ -138,7 +138,7 @@ example :
 example :
     let a := (JointAccount.start allFour).post (.debtor 0) 1000000
     a.creditorClaims parties 5 2 = (none,none) ∧
-    a.contribution quarters parties 0 2 0 = .error "Требуется полное исполнение одним сопоручителем" := by
+    a.contribution quarters parties 0 2 0 = .ok none := by
   exact ⟨rfl, rfl⟩
 
 end Obligations.SuretyExamples

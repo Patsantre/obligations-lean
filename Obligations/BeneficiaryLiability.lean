@@ -248,7 +248,9 @@ def assess [DecidableEq Key] [DecidableEq Party] (f : Variation.File Key Party) 
   let mut paymentLoss := empty
   let mut ceiling := none
   if !causes.isEmpty then
-    let book ← (f.performanceRecovery m asOf).mapError Issue.guarantee
+    let book ← (f.performanceRecovery m asOf).mapError fun
+      | .repaymentAllocation => Issue.reimbursement
+      | e => Issue.guarantee e
     let valueAt := exposureAt book d.demand causes finding.payableAnyway
     for c in credits do
       if c.2.head = .capital then

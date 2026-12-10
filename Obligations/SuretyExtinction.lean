@@ -141,17 +141,36 @@ structure CreditorClaims (Party : Type) where
   onDebtor : Option (Obligation Party Nat)
   onSurety : Option (Obligation Party Nat)
 
-private def filedInTime [DecidableEq Id] [DecidableEq Party] (t : Terms Id Party) (key : Id)
-    (liquidation : Moment) (needed : Nat) (filings : List (Filing Id Party)) : Except EndIssue Bool := do
-  let proper := filings.filter fun f =>
-    f.debt = key && f.undertaking = t.id && f.claimant = t.creditor && f.respondent = t.surety &&
-    f.route != .informalDemand && t.effectiveFrom ≤ f.atTime.day && t.activeOn f.atTime.day &&
-    f.principalClaimed > 0
-  let earlier := proper.filter (fun f => f.atTime.before liquidation)
-  if earlier.any (fun f => needed ≤ f.principalClaimed) then return true
-  if proper.any (fun f => f.atTime = liquidation) then throw .simultaneousEvents
-  if !earlier.isEmpty then throw .filingScopeUnresolved
-  return false
+/-- Простая форма иска содержит только сумму. Для каждого иска оцениваем,
+сколько ранее предъявленного капитала могло остаться после платежей. По
+нескольким искам их предметы могут пересекаться. Точная разбивка по взносам
+и платежам доступна в Surety.Lifecycle. -/
+private def survivingPrincipal [DecidableEq Id] [DecidableEq Party] (f : RecoveryFile Id Party)
+    (cut : Moment) (asOf collectible : Nat) (filings : List (Filing Id Party)) : Except EndIssue Nat := do
+  let t := f.terms
+  let loan := postedInstallments f.loan f.journal
+  let paid := totalBy loan.payments asOf
+  let mut lower := 0
+  let mut upper := 0
+  let mut concurrent := 0
+  for suit in filings do
+    if suit.debt != loan.id || suit.undertaking != t.id || suit.claimant != t.creditor ||
+        suit.respondent != t.surety || suit.route = .informalDemand || cut.before suit.atTime ||
+        suit.atTime.day < t.effectiveFrom || !t.activeOn suit.atTime.day then continue
+    let day := suit.atTime.day
+    -- Взнос со сроком в день подачи ещё не просрочен. У платежей того же
+    -- дня в простом журнале нет отметки об очерёдности относительно иска.
+    let prior := loanPosition loan f.status f.calendar (day - 1)
+    let claimed := if day = 0 then 0 else min suit.principalClaimed prior.due
+    if suit.atTime = cut then
+      concurrent := concurrent + claimed
+    else
+      let laterPayments := paid - totalBy loan.payments (day - 1)
+      lower := max lower (claimed - laterPayments)
+      upper := upper + claimed
+  if min collectible lower = min collectible (upper + concurrent) then return min collectible lower
+  if min collectible upper < min collectible (upper + concurrent) then throw .simultaneousEvents
+  throw .filingScopeUnresolved
 
 /-- Суд признал недействительным конкретное исполнение, основной долг
 в этой сумме считается непогашенным. Индекс относится к неизменному
@@ -183,11 +202,8 @@ def creditorClaims [DecidableEq Id] [DecidableEq Party] (f : RecoveryFile Id Par
   | .debtorLiquidated ended =>
     if ended.day ≤ asOf then
       if amount = 0 then return ⟨none,none⟩
-      let survives ← filedInTime t a.id ended amount filings
-      if !survives then return ⟨none,none⟩
-      let prior := loanDebt a f.status f.calendar ended.day f.journal {} demand
-      if prior.overduePrincipal < amount then throw .filingScopeUnresolved
-      return ⟨none,s⟩
+      let preserved ← survivingPrincipal f ended asOf amount filings
+      return ⟨none,Money.paymentDuty t.surety t.creditor id preserved⟩
   | .none | .loanContractTerminated _ => pure ()
   return ⟨main,s⟩
 

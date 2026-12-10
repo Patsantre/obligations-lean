@@ -60,14 +60,20 @@ def JointAccount.creditorClaims {Party : Type} {coverage : JointCoverage n face}
   (Money.paymentDuty debtor p.opposite id a.external.remaining,
    Money.paymentDuty (p.member i) p.opposite id (a.external.claimAmount i))
 
-/-- Регресс после исполнения всего долга одним из совместных поручителей.
-Нужно установить его собственное исполнение и доли внутреннего участия. -/
+/-- После полного удовлетворения кредитора расходы единственного платившего
+сопоручителя делятся в пропорции внутренних долей. Платёж должника в расходы
+поручителя не входит. alreadyReceived относится к расчётам с выбранным адресатом. -/
 def JointAccount.contribution {Party : Type} (a : JointAccount (JointCoverage.whole (n := n)
     (face := face))) (shares : Division n face) (p : Parties Party n)
-    (payer target : Fin n) (alreadyReceived : Nat) : Except String (Option (Obligation Party Nat)) :=
-  if a.paidBySurety payer = face then
-    Recourse.afterFullPayment a.external shares p id payer target .ordinary alreadyReceived
-  else .error "Требуется полное исполнение одним сопоручителем"
+    (payer target : Fin n) (alreadyReceived : Nat) : Except String (Option (Obligation Party Nat)) := do
+  if a.external.remaining != 0 then throw "Требуется полное удовлетворение кредитора"
+  let paid := a.paidBySurety payer
+  if payer = target || paid = 0 then return none
+  if sumMembers n a.paidBySurety != paid then
+    throw "Требуется распределение расходов между платившими сопоручителями"
+  let weighted := paid * shares.amount target
+  if weighted % face != 0 then throw "Нужен порядок распределения остатка"
+  return Money.paymentDuty (p.member target) (p.member payer) id (weighted / face - alreadyReceived)
 
 theorem fullJointPaymentClosesBoth {Party : Type} (a : JointAccount (JointCoverage.whole (n := n)
     (face := face))) (p : Parties Party n) (debtor : Party) (source : Source n) (target : Fin n) :

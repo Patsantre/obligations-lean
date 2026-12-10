@@ -98,7 +98,7 @@ inductive Error where
   | release (why : Release.Issue)
   | source (error : Issue) | notIndependent | chronology | duplicateProposal | evidenceMissing
   | orderOfPayment | paymentRecord | principalTerms | collision | priorDemandScope | offsetTreatment
-  | assignment (issue : Cession.Issue) | formerRecipient | repaymentRecord
+  | assignment (issue : Cession.Issue) | formerRecipient | repaymentRecord | repaymentAllocation
   deriving DecidableEq
 
 structure Effective (Key : Type) where
@@ -662,6 +662,29 @@ structure RecoveryLine (Key : Type) where
   paid : Nat
   reimbursable : Nat
 
+/-- Сколько капитала возвращено в пределах фактических возмещаемых выплат.
+Сначала резервируем выплаты под переводы с назначением. Для каждого перевода
+берём самые поздние из доступных к его дате выплат, сохраняя ранние для более
+ранних возвратов. Остаток без назначения учитывается только в общей сумме. -/
+private def creditedCapital [DecidableEq Key] (newestFirst : List (RecoveryLine Key))
+    (returns : List (Reimbursement Key)) : Except Error Nat := do
+  let (named, unnamed) := returns.partition (fun r => r.demand.isSome)
+  let mut available := newestFirst
+  let mut total := 0
+  for r in named ++ unnamed do
+    let mut left := r.amount
+    let mut next := []
+    for line in available do
+      let eligible := byTime line.atTime r.atTime && r.demand.all (· == line.demand)
+      let used := if eligible then min left line.reimbursable else 0
+      left := left - used
+      if used < line.reimbursable then
+        next := {line with reimbursable := line.reimbursable - used} :: next
+    if left != 0 then throw .repaymentAllocation
+    available := next.reverse
+    total := total + r.amount
+  return total
+
 structure Recovery (Party Key : Type) where
   regular : Nat
   bySeparatePermission : Nat
@@ -768,11 +791,11 @@ private def File.computeRecovery [DecidableEq Key] [DecidableEq Party] (f : File
     if (← f.paysSurvivingRight s r) && (← (c.windowAt base (.forEvent r.day (f.orderOf r))).mapError Error.source).isSome then
       allPrior := r :: allPrior
   let credits ← m.returnsThrough asOf
-  let returned := credits.foldl (fun n r => n + r.amount) 0
   if let some capital := m.credits then
     if m.cover.refunds.any (fun x => x.2.amount > 0 && byTime x.2.atTime asOf && capital.any
         (fun y => x.1 = y.1 && y.2.amount > 0 && byTime y.2.atTime asOf)) then throw .repaymentRecord
   let liability ← if includeOwnLiability then (m.cover.liability base cash asOf).mapError Error.cover else pure {}
+  let returned ← creditedCapital lines credits
   let capitalDue := regular + agreed + extra - returned
   return ⟨regular,extra,returned,Money.paymentDuty base.principal base.guarantor (Transfer.mk base.subject)
     (capitalDue + liability.due),lines.reverse,credits,agreed,liability⟩

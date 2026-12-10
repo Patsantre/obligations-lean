@@ -60,7 +60,7 @@ example :
     onSurety [{filing with respondent := "компания"}] = .ok none ∧
     onSurety [{filing with atTime := ⟨12,3⟩}] = .ok none ∧
     onSurety [{filing with atTime := ⟨12,2⟩}] = .error .simultaneousEvents ∧
-    onSurety [{filing with principalClaimed := 20000}] = .error .filingScopeUnresolved := by
+    onSurety [{filing with principalClaimed := 20000}] = .ok (some ⟨"поручитель","банк",.perform 20000⟩) := by
   repeat' first | apply And.intro | rfl
 
 example :
