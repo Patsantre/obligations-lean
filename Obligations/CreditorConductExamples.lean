@@ -96,7 +96,7 @@ private def work (reviews : List (Review String String)) (sanction := fine) :=
     ⟨t 30,[]⟩ (t 28) (t 30) (fun _ => .liable) (fun _ => .liable)
 example :
     work [fine404] = .ok (.payable (.ok 600) (.ok 1300)) ∧
-    work [fine404] {fine with review := some ⟨22,t 28,reduce333,some ⟨true,600⟩,some 500,0⟩} =
+    work [fine404] {fine with review := some ⟨22,t 28,reduce333,some ⟨true,600⟩,some 500,0,.bookGap⟩} =
       .ok (.payable (.ok 500) (.ok 1400)) ∧
     work [fine404,decision works.ref .allDamages omitted 1900 1300] = .ok (.payable (.ok 600) (.ok 700)) ∧
     work [{fine404 with reasons := [omitted],order := none}] = .ok (.payable (.ok 800) (.ok 1100)) := by

@@ -122,7 +122,7 @@ structure Result where
   alreadyExcluded404 : Nat := 0
   deriving DecidableEq
 
-private def Prices.spot [DecidableEq Key] (p : Prices Key Party) (lot : Lot Key) (stamp asOf : Moment) :
+def Prices.spot [DecidableEq Key] (p : Prices Key Party) (lot : Lot Key) (stamp asOf : Moment) :
     Except (Issue Key) (Nat × Nat) := do
   let atPlace := fun place => ((p.spots.filter (fun q => q.item == lot.item && q.place == place &&
     q.currency == lot.currency && q.atTime == stamp && !asOf.before q.known)).map Spot.unitPrice).eraseDups
@@ -165,7 +165,9 @@ def difference [DecidableEq Key] [DecidableEq Party] (b : Breach Key Party) (end
     let comparable := x.comparable.atTime asOf
     if linked == some false || comparable == some false then continue
     if linked.isNone || comparable.isNone then throw (.factNeeded x.id)
-    let (who,other) := if lot.side == .buy then (x.customer,x.supplier) else (x.supplier,x.customer)
+    let (who,other) := match lot.side with
+      | .buy => (x.customer,x.supplier)
+      | .sell => (x.supplier,x.customer)
     if who != b.ref.creditor || other == who || other == b.ref.debtor ||
         x.currency != lot.currency || x.item != lot.item then throw .scope
     if x.agreed.before b.ref.occurred then throw .chronology

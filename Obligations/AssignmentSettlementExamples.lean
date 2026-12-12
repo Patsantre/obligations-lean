@@ -73,6 +73,41 @@ example :
     transmit b 9 9 = .error .classification ∧ transmit b 11 12 = .ok (some ⟨old,fund,.perform 1700⟩) := by
   repeat' first | apply And.intro | rfl
 
+private def disputedReceipt := {b with evidence := [],history := {b.history with payments := [
+  payment "после письма" (t 9 12) old 1500,
+  forward "перевод 500" "после письма" (t 10) 500,
+  forward "перевод 1000" "после письма" (t 11) 1000]}}
+
+theorem disputed_receipt_forwarded :
+    balances disputedReceipt 9 = .ok (0,10000,some 0,⟨0,1500,0⟩) ∧
+    balances disputedReceipt 10 = .ok (0,9500,some 0,⟨0,1000,500⟩) ∧
+    balances disputedReceipt 11 = .ok (0,8500,some 0,⟨0,0,1500⟩) ∧
+    transmit disputedReceipt 10 20 = .error .classification ∧
+    transmit disputedReceipt 11 20 = .ok none ∧
+    transmit {disputedReceipt with evidence := [attributed 500 9,attributed 1500 10]} 11 20 =
+      .error .receiptEvidence := by
+  repeat' first | apply And.intro | rfl
+
+private def twoReceipts := {b with evidence := [],history := {b.history with payments := [
+  payment "до письма" (t 8) old 2000, payment "после письма" (t 9 12) old 1500,
+  forward "перевод" "после письма" (t 10) 1500]}}
+
+theorem forwarding_disputed_preserves_other_receipt :
+    balances twoReceipts 9 = .ok (0,8000,some 0,⟨2000,3500,0⟩) ∧
+    balances twoReceipts 10 = .ok (0,6500,some 0,⟨2000,2000,1500⟩) ∧
+    transmit twoReceipts 10 20 = .ok (some ⟨old,fund,.perform 2000⟩) := by
+  repeat' first | apply And.intro | rfl
+
+/-- Журнал платежей закрыт на десятый день. Меняется только дата сведений
+о второй записи, которая к этому моменту уже полностью переслана. -/
+theorem later_reports_on_closed_receipts :
+    let book := {twoReceipts with evidence := [attributed 500 11, attributed 1500 12]}
+    transmit book 10 10 = .ok (some ⟨old,fund,.perform 2000⟩) ∧
+    transmit book 10 11 = .ok (some ⟨old,fund,.perform 2000⟩) ∧
+    transmit book 10 12 = .error .receiptEvidence ∧
+    transmit book 10 20 = .error .receiptEvidence := by
+  repeat' first | apply And.intro | rfl
+
 private def ordinary := {c with closing := .underContract .onAvailability}
 private def usual : C := {ordinary with basis := .sale rub .usual}
 private def quote (amount : Nat) : Comparable String String := ⟨c.id,c.version,rub,amount,true,t 9⟩

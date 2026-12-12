@@ -29,6 +29,21 @@ def Condition.status (c : Condition) (asOf : Nat) : Status :=
     else if asOf < last then .waiting
     else if complete.any (last ≤ ·) then .met last else .evidenceMissing
 
+/-- Реконструкция для оценки отрицательного условия: решение может
+установить отсутствие любого подходящего действия по указанную дату.
+Решение лишь об одном акте остаётся записью в Trigger.ruling. -/
+structure AbsenceFinding where
+  availableOn : Nat
+  coversThrough : Nat
+  historical : coversThrough ≤ availableOn
+
+/-- Подтверждение полноты или судебное установление отсутствия за весь
+период. В каждой записи различаются дата доступности и конец охвата. -/
+def omissionAt (last : Nat) (action : Trigger) (findings : List AbsenceFinding)
+    (day : Nat) : Condition :=
+  let complete := findings.any fun f => f.availableOn ≤ day && last ≤ f.coversThrough
+  .omission last action (if complete then some last else none)
+
 inductive Issue where
   | conditionFailed | evidenceMissing
   deriving DecidableEq

@@ -666,7 +666,7 @@ structure RecoveryLine (Key : Type) where
 Сначала резервируем выплаты под переводы с назначением. Для каждого перевода
 берём самые поздние из доступных к его дате выплат, сохраняя ранние для более
 ранних возвратов. Остаток без назначения учитывается только в общей сумме. -/
-private def creditedCapital [DecidableEq Key] (newestFirst : List (RecoveryLine Key))
+def creditedCapital [DecidableEq Key] (newestFirst : List (RecoveryLine Key))
     (returns : List (Reimbursement Key)) : Except Error Nat := do
   let (named, unnamed) := returns.partition (fun r => r.demand.isSome)
   let mut available := newestFirst
@@ -697,17 +697,17 @@ structure Recovery (Party Key : Type) where
   /-- Отдельный расчёт по фактически оплаченной ответственности гаранта. -/
   ownLiability : Cover.LiabilityBalance := {}
 
-private structure Outlay (Key Party : Type) where
+structure Outlay (Key Party : Type) where
   atTime : Moment
   receipt : Receipt Key Party
   compensable : Bool
 
-private def insertOutlay (item : Outlay Key Party) : List (Outlay Key Party) → List (Outlay Key Party)
+def insertOutlay (item : Outlay Key Party) : List (Outlay Key Party) → List (Outlay Key Party)
   | [] => [item]
   | head :: tail => if item.atTime.before head.atTime then item :: head :: tail
     else head :: insertOutlay item tail
 
-private def File.outlays [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (s : State Key Party)
+def File.outlays [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (s : State Key Party)
     (m : Recourse Key Party) (asOf : Moment) : Except Error (List (Outlay Key Party)) := do
   let g := s.initial
   let cash := f.caseData.receipts.map (fun r => (r, some true))
@@ -737,12 +737,60 @@ private def File.outlays [DecidableEq Key] [DecidableEq Party] (f : File Key Par
         ordered := insertOutlay ⟨t,r,eligible⟩ ordered
   return ordered
 
-/-- Расчёт по фактическим выплатам, в одной валюте с учётом соглашения
-о выдаче и согласия на отдельные выплаты. Для каждой выплаты сравниваются внешние условия и условия,
-связывающие принципала. Во внутреннем лимите учитываются лишь суммы,
-приходящиеся на исполнение по принятым им условиям. -/
-private def File.computeRecovery [DecidableEq Key] [DecidableEq Party] (f : File Key Party)
-    (m : Recourse Key Party) (asOf : Moment) (includeOwnLiability : Bool) : Except Error (Recovery Party Key) := do
+/-- Основание расчёта одной выплаты. Отсутствие пары сумм означает,
+что сравнение не проводилось (например, после освобождения банка). -/
+structure PaymentBasis (Key Party : Type) where
+  atTime : Moment
+  receipt : Receipt Key Party
+  presented : Presented Key Party
+  externalTerms : Option (Terms Key Party)
+  principalTerms : Option (Terms Key Party)
+  limits : Option (Nat × Nat)
+  compensable : Bool
+  rules : Cover.Rules
+  permission : Nat
+
+def PaymentBasis.conforming (b : PaymentBasis Key Party) : Nat :=
+  match b.limits with
+  | none => 0
+  | some (due,backed) => min b.receipt.quantity (min due backed)
+
+def PaymentBasis.parts (b : PaymentBasis Key Party) : Cover.Parts :=
+  if b.compensable then b.rules.performance b.receipt.quantity b.conforming b.permission
+  else ⟨0,0,0⟩
+
+def PaymentBasis.line (b : PaymentBasis Key Party) : RecoveryLine Key :=
+  let p := b.parts
+  ⟨b.atTime,b.receipt.demand,b.receipt.quantity,p.proper + p.byAgreement + p.byConsent⟩
+
+structure RecoveryTrace (Key Party : Type) where
+  state : State Key Party
+  payments : List (PaymentBasis Key Party)
+  returned : Nat
+  credits : List (Reimbursement Key)
+  liability : Cover.LiabilityBalance
+
+def RecoveryTrace.result (tr : RecoveryTrace Key Party) : Recovery Party Key :=
+  let base := tr.state.initial
+  let totals := tr.payments.foldl (fun (t : Cover.Parts) b =>
+    let p := b.parts
+    Cover.Parts.mk (t.proper + p.proper) (t.byAgreement + p.byAgreement)
+      (t.byConsent + p.byConsent)) ⟨0,0,0⟩
+  let due := totals.proper + totals.byAgreement + totals.byConsent - tr.returned
+  ⟨totals.proper,totals.byConsent,tr.returned,
+    Money.paymentDuty base.principal base.guarantor (Transfer.mk base.subject) (due + tr.liability.due),
+    tr.payments.map PaymentBasis.line,tr.credits,totals.byAgreement,tr.liability⟩
+
+/-- Проверенные основания и проводки перед распределением возвратов.
+Выплаты идут от поздних к ранним. -/
+structure RecoveryPlan (Key Party : Type) where
+  state : State Key Party
+  payments : List (PaymentBasis Key Party)
+  credits : List (Reimbursement Key)
+  liability : Cover.LiabilityBalance
+
+def File.prepareRecovery [DecidableEq Key] [DecidableEq Party] (f : File Key Party)
+    (m : Recourse Key Party) (asOf : Moment) (includeOwnLiability : Bool) : Except Error (RecoveryPlan Key Party) := do
   let s ← f.stateAt asOf
   let base := s.initial
   let .money cash := base.subject | throw .principalTerms
@@ -750,10 +798,7 @@ private def File.computeRecovery [DecidableEq Key] [DecidableEq Party] (f : File
   let c := {f.issueEvidence with paymentOrder := f.orderOf}
   let mut allPrior := []
   let mut internalPrior := []
-  let mut regular := 0
-  let mut extra := 0
-  let mut agreed := 0
-  let mut lines := []
+  let mut payments : List (PaymentBasis Key Party) := []
   for e in entries do
     let r := e.receipt
     let [p] := m.demands.filter (fun candidate => candidate.demand.id = r.demand &&
@@ -765,29 +810,24 @@ private def File.computeRecovery [DecidableEq Key] [DecidableEq Party] (f : File
     f.checkTransit s p e.atTime
     let entitled ← s.forDemand p e.atTime asOf false
     let bound ← s.forDemand p e.atTime asOf true
-    let mut covered := 0
+    let mut limits := none
     if let some outward := entitled then
       if let some inward := bound then
         if !(← (s.releases.bars p.demand.id p.time e.atTime).mapError Error.release) && !(← f.exhaustion s allPrior) then
           let due ← amountOn outward c p e.atTime allPrior
           let backed ← amountOn inward c p e.atTime internalPrior
-          covered := min r.quantity (min due backed)
-          if e.compensable && covered < min due r.quantity && s.revisions.any (fun revision =>
+          limits := some (due,backed)
+          if e.compensable && min r.quantity (min due backed) < min due r.quantity && s.revisions.any (fun revision =>
             byTime revision.atTime e.atTime && !f.givenBy base revision.atTime) then
             throw .principalTerms
-    let mut recognized := 0
-    if e.compensable then
-      let specific := m.permissions.foldl (fun n a =>
-        if a.guarantee = base.id && a.demand = r.demand && a.guarantor = base.guarantor &&
-          a.principal = base.principal && a.paidAt = e.atTime && byTime a.givenAt asOf
-        then max n a.limit else n) 0
-      let part := (m.cover.rulesAt base e.atTime).performance r.quantity covered specific
-      regular := regular + part.proper
-      agreed := agreed + part.byAgreement
-      extra := extra + part.byConsent
-      recognized := part.proper + part.byAgreement + part.byConsent
-    lines := ⟨e.atTime,r.demand,r.quantity,recognized⟩ :: lines
-    internalPrior := {r with quantity := covered} :: internalPrior
+    let specific := m.permissions.foldl (fun n a =>
+      if a.guarantee = base.id && a.demand = r.demand && a.guarantor = base.guarantor &&
+        a.principal = base.principal && a.paidAt = e.atTime && byTime a.givenAt asOf
+      then max n a.limit else n) 0
+    let basis : PaymentBasis Key Party := ⟨e.atTime,r,p,entitled,bound,limits,e.compensable,
+      m.cover.rulesAt base e.atTime,specific⟩
+    payments := basis :: payments
+    internalPrior := {r with quantity := basis.conforming} :: internalPrior
     if (← f.paysSurvivingRight s r) && (← (c.windowAt base (.forEvent r.day (f.orderOf r))).mapError Error.source).isSome then
       allPrior := r :: allPrior
   let credits ← m.returnsThrough asOf
@@ -795,20 +835,30 @@ private def File.computeRecovery [DecidableEq Key] [DecidableEq Party] (f : File
     if m.cover.refunds.any (fun x => x.2.amount > 0 && byTime x.2.atTime asOf && capital.any
         (fun y => x.1 = y.1 && y.2.amount > 0 && byTime y.2.atTime asOf)) then throw .repaymentRecord
   let liability ← if includeOwnLiability then (m.cover.liability base cash asOf).mapError Error.cover else pure {}
-  let returned ← creditedCapital lines credits
-  let capitalDue := regular + agreed + extra - returned
-  return ⟨regular,extra,returned,Money.paymentDuty base.principal base.guarantor (Transfer.mk base.subject)
-    (capitalDue + liability.due),lines.reverse,credits,agreed,liability⟩
+  return ⟨s,payments,credits,liability⟩
+
+def RecoveryPlan.finish [DecidableEq Key] (p : RecoveryPlan Key Party) :
+    Except Error (RecoveryTrace Key Party) := do
+  let returned ← creditedCapital (p.payments.map PaymentBasis.line) p.credits
+  return ⟨p.state,p.payments.reverse,returned,p.credits,p.liability⟩
+
+/-- Расчёт по фактическим выплатам, в одной валюте с учётом соглашения
+о выдаче и согласия на отдельные выплаты. Для каждой выплаты сравниваются внешние условия и условия,
+связывающие принципала. Во внутреннем лимите учитываются лишь суммы,
+приходящиеся на исполнение по принятым им условиям. -/
+def File.recoveryTrace [DecidableEq Key] [DecidableEq Party] (f : File Key Party)
+    (m : Recourse Key Party) (asOf : Moment) (includeOwnLiability : Bool) : Except Error (RecoveryTrace Key Party) :=
+  f.prepareRecovery m asOf includeOwnLiability >>= RecoveryPlan.finish
 
 /-- Покрытие платежей по самой гарантии. Для оценки потерь по ст. 375.1
 принадлежность спорной выплаты процентов за просрочку выяснять не требуется. -/
 def File.performanceRecovery [DecidableEq Key] [DecidableEq Party] (f : File Key Party)
     (m : Recourse Key Party) (asOf : Moment) : Except Error (Recovery Party Key) :=
-  f.computeRecovery m asOf false
+  (f.recoveryTrace m asOf false).map RecoveryTrace.result
 
 /-- Всё, что причитается банку от принципала по ст. 379. -/
 def File.recovery [DecidableEq Key] [DecidableEq Party] (f : File Key Party)
     (m : Recourse Key Party) (asOf : Moment) : Except Error (Recovery Party Key) :=
-  f.computeRecovery m asOf true
+  (f.recoveryTrace m asOf true).map RecoveryTrace.result
 
 end Obligations.IndependentGuarantee.Variation

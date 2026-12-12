@@ -67,6 +67,18 @@ example :
 inductive InternalBasis where
   | statutoryTransfer
   | governedByAgreement
+  | noStatutoryClaim
+
+/-- Сарбаш, с. 58–59. Внутренние отношения установлены для данного
+исполнения. Дарение предполагает заключённый договор дарения. -/
+inductive SarbashBasis where
+  | dischargesOwnDebt
+  | agreedGift
+  | independentUncompensatedInterest
+
+def SarbashBasis.internal : SarbashBasis → InternalBasis
+  | .dischargesOwnDebt | .agreedGift => .noStatutoryClaim
+  | .independentUncompensatedInterest => .statutoryTransfer
 
 inductive PayerPosition (Party Act : Type) where
   | statutoryClaim (claim : Option (DatedDuty Party Act))
@@ -89,6 +101,7 @@ def InternalBasis.principalPosition (basis : InternalBasis) (s : Sales Id Party 
     (side : Side) (payer : Party) (before after : Nat) : PayerPosition Party (SaleAct Item) :=
   match basis with
   | .governedByAgreement => .consultAgreement
+  | .noStatutoryClaim => .statutoryClaim none
   | .statutoryTransfer =>
     let claim := Money.paymentDuty s.buyer payer SaleAct.fromKopecks (before - after)
     .statutoryClaim (claim.map fun duty => ⟨duty, (s.contract side).dueDay, .pending⟩)

@@ -98,20 +98,35 @@ private def Account.branch [DecidableEq Key] [DecidableEq Party] (a : Account Ke
     | _ => Issue.damages e
   return ⟨unpaid.mapError detailed,rights.map (fun r => r.mapError detailed)⟩
 
-/-- Все условия в одной выписке охватывают одну непрерывную просрочку.
-При одновременном взыскании проценты имеют зачётный характер по отношению
-к потерям, а отношение самой неустойки к убыткам определяет ст. 394. -/
-def Account.recovery [DecidableEq Key] [DecidableEq Party] (a : Account Key Party) (f : File Key Party)
-    (terms : PenaltyTerms Key Party) (pricing : Pricing Key Party) (cut asOf : Moment) :
+/-- Расчёт исхода при условии о выборе меры. Проверки оплаты и расчёт
+сумм выполняются только для требуемых ветвей, в порядке проверки дела. -/
+def resolveElection (chosen : Option Sanction) (interestUnpaid penaltyUnpaid : Unit → Except (Issue Key) Unit)
+    (hasAward : Bool) (branch : Sanction → Except (Issue Key) (Branch (Balance Key))) :
     Except (Issue Key) (Recovery (Balance Key)) := do
+  if chosen != some .interest then interestUnpaid ()
+  if chosen != some .penalty then
+    penaltyUnpaid ()
+    if hasAward then throw .penaltyTerms
+  match chosen with
+  | some s => return .settled (← branch s)
+  | none => return .choose (← branch .penalty) (← branch .interest)
+
+/-- Расчёт по документам до чтения журнала выбора меры. -/
+inductive RecoveryBasis (Key : Type) where
+  | fixed (amounts : Branch (Balance Key))
+  | alternatives (amounts : Sanction → Except (Issue Key) (Branch (Balance Key)))
+
+def Account.recoveryBasis [DecidableEq Key] [DecidableEq Party] (a : Account Key Party) (f : File Key Party)
+    (terms : PenaltyTerms Key Party) (pricing : Pricing Key Party) (cut asOf : Moment) :
+    Except (Issue Key) (RecoveryBasis Key) := do
   if f.ref != a.ref || f.market.currency != a.currency then throw .scope
   if asOf.before cut then throw .chronology
   if f.completeThrough.before cut then throw .incomplete
   let empty : Branch (Balance Key) := ⟨.ok 0,.payable (.ok 0) (.ok 0)⟩
-  if !(← a.hasDelay cut asOf) then return .settled empty
+  if !(← a.hasDelay cut asOf) then return .fixed empty
   let last := a.principalThrough cut
   let liable ← a.responsible last asOf
-  if !liable then return .settled empty
+  if !liable then return .fixed empty
   let fine : PenaltyRecovery.Accrual Key Party :=
     {ref := a.ref,currency := a.currency,incident := a.incident,law := terms.statute,clause := terms.clause,
      throughDay := last,rounding := a.rounding,review := terms.review,
@@ -124,23 +139,29 @@ def Account.recovery [DecidableEq Key] [DecidableEq Party] (a : Account Key Part
   let some selected ← (fine.selected f).mapError Issue.damages | do
     if f.penalty.isSome then throw .penaltyTerms
     checkUnpaid f .paidPenalty cut asOf
-    return .settled (← branch false true cut asOf)
+    return .fixed (← branch false true cut asOf)
   match ← terms.mode a.ref selected.origin asOf with
   | .penaltyOnly =>
     checkUnpaid f .paidInterest395 cut asOf
-    return .settled (← branch true false cut asOf)
-  | .together => return .settled (← branch true true cut asOf)
+    return .fixed (← branch true false cut asOf)
+  | .together => return .fixed (← branch true true cut asOf)
   | .choice =>
+    return .alternatives (fun | .penalty => branch true false cut asOf | .interest => branch false true cut asOf)
+
+/-- Все условия в одной выписке охватывают одну непрерывную просрочку.
+При одновременном взыскании проценты имеют зачётный характер по отношению
+к потерям, а отношение самой неустойки к убыткам определяет ст. 394. -/
+def Account.recovery [DecidableEq Key] [DecidableEq Party] (a : Account Key Party) (f : File Key Party)
+    (terms : PenaltyTerms Key Party) (pricing : Pricing Key Party) (cut asOf : Moment) :
+    Except (Issue Key) (Recovery (Balance Key)) := do
+  match ← a.recoveryBasis f {terms with choices := none} pricing cut asOf with
+  | .fixed b => return .settled b
+  | .alternatives branch =>
     let choices := terms.choices.getD ⟨f.completeThrough,[]⟩
     let chosen ← (choices.atTime a.ref cut asOf).mapError Issue.damages
-    if chosen != some .interest then checkUnpaid f .paidInterest395 cut asOf
-    if chosen != some .penalty then
-      checkUnpaid f .paidPenalty cut asOf
-      if f.penalty.isSome then throw .penaltyTerms
-    match chosen with
-    | some .penalty => return .settled (← branch true false cut asOf)
-    | some .interest => return .settled (← branch false true cut asOf)
-    | none => return .choose (← branch true false cut asOf) (← branch false true cut asOf)
+    resolveElection chosen (fun _ => checkUnpaid f .paidInterest395 cut asOf)
+      (fun _ => checkUnpaid f .paidPenalty cut asOf) f.penalty.isSome
+      branch
 
 def Account.recoveryDuties [DecidableEq Key] [DecidableEq Party] (a : Account Key Party) (f : File Key Party)
     (terms : PenaltyTerms Key Party) (pricing : Pricing Key Party) (cut asOf : Moment) (pay : Key → Nat → Act) :=

@@ -48,11 +48,21 @@ private def Case.seatFor [DecidableEq Key] [DecidableEq Party] (c : Case Key Par
     return charged
   | .surety _ => throw .capacity
 
+/-- Размер ответственности по этому долгу после расходов того же наследственного
+предела. Для неограниченного должника сведения о наследстве не требуются. -/
+def Holder.amount (h : Holder Party) (remaining used : Nat) : Except Issue Nat :=
+  match h.liability with
+  | .unlimited => .ok remaining
+  | .estate none => if remaining == 0 then .ok 0 else .error .valuation
+  | .estate (some limit) =>
+    if used > limit then .error .capacity else .ok ((Surety.Heir.mk h.person limit used).available remaining)
+
 /-- Для должников один журнал капитала. Индекс 0 зарезервирован для уже
 зачтённого внешнего источника без расходования личного предела наследника. -/
-def Case.balance [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (c : Case Key Party Item)
-    (cut asOf : Moment) (perform : Item → Nat → Act) : Except Issue (Balance Party Act) := do
-  let outcome ← c.atTime cut asOf
+private def Case.balanceWith [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (c : Case Key Party Item)
+    (positionAt : Moment → Except Issue (Outcome Party)) (cut : Moment)
+    (perform : Item → Nat → Act) : Except Issue (Balance Party Act) := do
+  let outcome ← positionAt cut
   let r := c.ref
   let seats := (r.predecessor :: outcome.holders.map Holder.person).eraseDups.toArray
   let rows ← (ClaimTransfer.rowsThrough r.debt c.debt.time cut (c.debt.carried ++ c.journal) c.debt.includeOpening).mapError Issue.ledger
@@ -64,7 +74,7 @@ def Case.balance [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (c : C
     | .external x =>
       if x.recipient != r.creditor || x.item != c.debt.claim.item || x.payer == r.creditor then throw .wrongPayment
       if x.units == 0 then continue
-      let thenAt ← c.atTime row.time asOf
+      let thenAt ← positionAt row.time
       let who ← c.seatFor row.id x thenAt
       let seat : Fin (seats.size+1) ← match who with
         | none => pure 0
@@ -85,19 +95,26 @@ def Case.balance [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (c : C
   let mut total := 0
   for h in outcome.holders do
     let some seat := seats.indexOf? h.person | throw .identifySuccessor
-    let amount ← match h.liability with
-      | .unlimited => pure remaining
-      | .estate none => if remaining == 0 then pure 0 else throw .valuation
-      | .estate (some limit) =>
-        let used := other.foldl (fun n e => if e.event.1 == h.person then n+e.event.2 else n) (account.attributed seat.succ)
-        if used > limit then throw .capacity
-        pure ((Surety.Heir.mk h.person limit used).available remaining)
+    let used := if h.isHeir then other.foldl (fun n e => if e.event.1 == h.person then n+e.event.2 else n)
+      (account.attributed seat.succ) else 0
+    let amount ← h.amount remaining used
     total := total+amount
     let status := c.statusFor h.person outcome.effective cut
     if amount > 0 && status == ClaimTransfer.Enforceability.evidenceMissing then throw .evidence
     if status == ClaimTransfer.Enforceability.enforceable then
       if let some duty := Money.paymentDuty h.person r.creditor (perform c.debt.claim.item) amount then duties := duty :: duties
   return ⟨outcome.stage,outcome.effective,remaining,some (min remaining total),duties.reverse⟩
+
+def Case.balance [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (c : Case Key Party Item)
+    (cut asOf : Moment) (perform : Item → Nat → Act) : Except Issue (Balance Party Act) :=
+  c.balanceWith (fun t => c.atTime t asOf) cut perform
+
+theorem Case.balanceIgnoresAssents [DecidableEq Key] [DecidableEq Party] [DecidableEq Item]
+    (c : Case Key Party Item) (ordinary : c.consent = .ordinary) (votes : List (Assent Key Party))
+    (cut asOf : Moment) (perform : Item → Nat → Act) :
+    ({c with assents := votes}).balance cut asOf perform = c.balance cut asOf perform := by
+  exact congrArg (fun resolve => c.balanceWith resolve cut perform)
+    (funext (fun t => c.ordinaryIgnoresAssents ordinary votes t asOf))
 
 structure Action (Key Party Act : Type) where
   contract : Key

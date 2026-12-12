@@ -249,6 +249,46 @@ def closeContract [DecidableEq Key] [DecidableEq Party] (f : File Key Party)
   let damages ← paidLine rows (.damagesForNonperformance e.atTime) debtor creditor loss e.atTime
   return some (.settled ⟨q.paid,share.keptAsPrice,d.retainedAsSanction,later,laterPrice,capital,sanction,damages⟩)
 
+/-- При квалификации платежа как аванса заключительный расчёт по тому
+же журналу и на ту же дату выводит его из режима санкции по задатку. -/
+theorem advanceOutside381 [DecidableEq Key] [DecidableEq Party] (f : File Key Party)
+    (e : Incident Key Party) (facts : Facts) (now : Moment) (rows : List (Payment Key Party))
+    (paid : Nat) (positive : 0 < paid) (purpose : f.purpose = .price) (parties : f.giver ≠ f.taker)
+    (contract : e.contract = f.contract) (past : now.before e.atTime = false) (finalBreach : e.cause ≠ .delay)
+    (through : f.book e.atTime = .ok rows) (sum : (f.issued rows).foldl (fun n r => n+r.amount) 0 = paid)
+    (meaning : f.evidence.meaningAt now ≠ .earnest)
+    (allRows : List (Payment Key Party)) (book : f.book now = .ok allRows)
+    (separateTimes : ∀ r ∈ allRows, r.atTime ≠ e.atTime) :
+    closeContract f e facts now = .ok (some (.outside381 .advance)) := by
+  have q := f.priceAssessment e.atTime now rows paid past through sum parties purpose
+  simp [Nat.ne_of_gt positive,meaning] at q
+  let relevant := allRows.filter fun r => r.contract = f.contract && r.cash = f.cash
+  let prices := relevant.filter fun r => f.purpose = .price && r.posting = .ordinaryPrice &&
+    r.payer = f.giver && r.recipient = f.taker && r.amount > 0
+  have separate (xs : List (Payment Key Party)) (sub : ∀ r ∈ xs, r ∈ allRows) :
+      xs.any (fun r => decide (r.atTime = e.atTime)) = false := by
+    cases b : xs.any (fun r => decide (r.atTime = e.atTime)) with
+    | false => rfl
+    | true =>
+      obtain ⟨r,mem,eq⟩ := List.any_eq_true.mp b
+      exact (separateTimes r (sub r mem) (of_decide_eq_true eq)).elim
+  have a := separate (f.issued relevant) (fun r hr =>
+    (List.mem_filter.mp (List.mem_filter.mp hr).1).1)
+  have b := separate prices (fun r hr =>
+    (List.mem_filter.mp (List.mem_filter.mp hr).1).1)
+  have noneAt : ((f.issued relevant) ++ prices).any (fun r => decide (r.atTime = e.atTime)) = false := by
+    let test := fun r : Payment Key Party => decide (r.atTime = e.atTime)
+    have append (xs : List (Payment Key Party)) : xs.any test = false → (xs ++ prices).any test = false := by
+      induction xs with
+      | nil => intro _; exact b
+      | cons x xs ih =>
+        simp only [List.any_cons,List.cons_append]
+        cases test x <;> simp <;> exact ih
+    exact append _ a
+  simp only [relevant,prices] at noneAt
+  simp [closeContract,contract,past,finalBreach,book,q,noneAt,Option.filter,Except.mapError,
+    bind,Except.bind,pure,Except.pure]
+
 /-- Общая точка расчёта продажи для исполнения (§ 25) и состоявшегося
 прекращения или окончательного неисполнения (§ 26). Выдача задатка сама
 по себе не считается иным начавшимся исполнением для п. 1 ст. 381. -/

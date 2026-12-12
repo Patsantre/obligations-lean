@@ -60,14 +60,21 @@ example : (do
     let b ← (death periodic.recipient).personalBook ⟨futureHealth,.creditor,yes,no⟩
       {duties := [duty futureHealth 12000]} (t 40) (t 150)
     b.remaining futureHealth (t 40) (t 150)) = .ok 0 := rfl
-private def arrears (apps : List (Applicant String)) (cut := 140) :=
-  (death periodic.recipient).healthArrears periodic wires (t 134 24) (t cut) (t 150) apps
+private def arrears (apps : List (Applicant String)) (cut := 140)
+    (rule := ClaimTransfer.IdentityRule.unresolved) :=
+  (death periodic.recipient).healthArrears periodic wires (t 134 24) (t cut) (t 150) apps rule
 example : arrears [widow] = .ok (.claim "супруга" 8000) ∧
     arrears [{widow with person := "иждивенец",cohabitingFamily := no,dependentUnableToWork := yes}] =
       .ok (.claim "иждивенец" 8000) ∧
     arrears [] 40 = .ok (.awaitingApplicants 8000) ∧ arrears [] = .ok (.estate 8000) ∧
     arrears [{widow with presented := t 135}] = .ok (.estate 8000) ∧
     arrears [widow,{widow with person := "сын"}] = .error .recipients := by
+  repeat' first | apply And.intro | rfl
+
+private def payerApplies := [{widow with person := periodic.payer}]
+example : arrears payerApplies = .ok (.identityUnresolved 8000) ∧
+    arrears payerApplies 140 .ordinary = .ok (.extinguishedByIdentity 8000) ∧
+    arrears [widow] 140 .ordinary = .ok (.claim "супруга" 8000) := by
   repeat' first | apply And.intro | rfl
 
 end Obligations.DeathExamples

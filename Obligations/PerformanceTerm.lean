@@ -104,6 +104,12 @@ inductive Term where
   | afterEvent (trigger : Trigger) (time : Allowance)
   | onDemand (demand : UnilateralExercise.Delivery) (time : Allowance := generalDemand)
 
+/-- Период в календарных днях после прямо указанной в договоре даты.
+Обе границы вычислимы при заключении договора, в том числе до этой даты.
+Для действия с неизвестной заранее датой сохраняется afterEvent. -/
+def Term.daysAfterDate (date count : Nat) (positive : 0 < count) : Term :=
+  .fixed ⟨date + 1, date + count, by omega⟩
+
 inductive Schedule where
   | awaitingEvent
   | awaitingDemand
@@ -117,6 +123,35 @@ def Term.schedule (term : Term) (cal : Calendar) (asOf : Nat) : Schedule :=
     (trigger.dateAsOf asOf).elim .awaitingEvent (fun day => .determined (time.window cal day))
   | .onDemand demand time =>
     (already demand.day asOf).elim .awaitingDemand (fun day => .determined (time.window cal day))
+
+/-- Независимые условия для окна исполнения. Последний день открыт,
+а от номинального конца до него включительно слева все дни закрыты. -/
+def Calendar.validDaysAfterDate (cal : Calendar) (date count : Nat) (w : Window) : Prop :=
+  w.first = date + 1 ∧ date + count ≤ w.last ∧ w.last ∉ cal.closedDays ∧
+    ∀ d, date + count ≤ d → d < w.last → d ∈ cal.closedDays
+
+theorem daysAfterDate_realizes (cal : Calendar) (date count asOf : Nat) (positive : 0 < count) :
+    ∃ w, (Term.daysAfterDate date count positive).schedule cal asOf = .determined w ∧
+      cal.validDaysAfterDate date count w := by
+  exact ⟨_, rfl, rfl, cal.firstOpenAtOrAfter (date + count)⟩
+
+theorem daysAfterDate_compatible (cal : Calendar) (date count : Nat) (a b : Window)
+    (ha : cal.validDaysAfterDate date count a) (hb : cal.validDaysAfterDate date count b) : a = b := by
+  obtain ⟨af, al, ao, earlierA⟩ := ha
+  obtain ⟨bf, bl, bo, earlierB⟩ := hb
+  have ends : a.last = b.last := by
+    apply Nat.le_antisymm <;> apply Nat.le_of_not_gt
+    · exact fun lt => bo (earlierA _ bl lt)
+    · exact fun lt => ao (earlierB _ al lt)
+  cases a
+  cases b
+  simp_all
+
+theorem daysAfterDate_agrees_when_observed (cal : Calendar) (date count asOf : Nat)
+    (positive : 0 < count) (occurred : date ≤ asOf) :
+    (Term.daysAfterDate date count positive).schedule cal asOf =
+    (Term.afterEvent ⟨some date, none⟩ (.calendarDays count positive)).schedule cal asOf := by
+  simp [Term.daysAfterDate, Term.schedule, Trigger.dateAsOf, already, occurred, Allowance.window]
 
 /-- Полученная дата присоединяется к исходной обязанности и её истории.
 Окончание срока и первый день просрочки различаются. -/

@@ -12,7 +12,7 @@ inductive Issue (Key : Type) where
   | chronology | scope | incomplete | conflictingEntry (id : Key)
   | factNeeded (id : Key) | priceDate | marketEvidence (item : Key)
   | estimateRequired (id : Key) | invalidEstimate (id : Key) | penaltyEvidence | interestEvidence | intentEvidence | liabilityEvidence
-  | electionEvidence | conflictingElections | incompatibleCredit | replacementExists
+  | minimumPenaltyUnitUnresolved | electionEvidence | conflictingElections | incompatibleCredit | replacementExists
   deriving DecidableEq
 
 inductive PriceBasis where | statute | otherLegalAct | agreement deriving DecidableEq
@@ -76,6 +76,8 @@ def Trading.shortfall (t : Trading) : Nat :=
 
 inductive Amount (Key : Type) where
   | established (value : Nat) (known : Moment)
+  /-- Текущая стоимость и стоимость на границе судебной оценки из того же журнала. -/
+  | reviewedExpense (current : Nat) (known throughTime : Moment) (covered : Nat)
   | localPrice (item : Key) (quantity : Nat)
   /-- Установлен факт убытков, точный размер недоступен. Если суд уже дал
   мотивированную оценку, передаются размер и дата решения. -/
@@ -85,7 +87,7 @@ inductive Amount (Key : Type) where
 def Amount.value [DecidableEq Key] (a : Amount Key) (m : Market Key) (id : Key) (asOf : Moment) :
     Except (Issue Key) Nat := do
   match a with
-  | .established n known => if asOf.before known then throw (.factNeeded id) else return n
+  | .established n known | .reviewedExpense n known _ _ => if asOf.before known then throw (.factNeeded id) else return n
   | .localPrice item qty => m.value item qty asOf
   | .judicial ruling =>
     let some (stamp,n) := ruling | throw (.estimateRequired id)

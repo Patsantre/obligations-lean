@@ -69,6 +69,16 @@ def balanceAsOf [DecidableEq Bank] (sale : Sale Party Item Price) (e : Evidence)
         return (day, ← book sale.price.terms e day b transfer)
   return balance
 
+theorem missingRateOnTransfer [DecidableEq Bank] (sale : Sale Party Item Price)
+    (e : Evidence) (t : Transfer Bank Place) (v : Valuation) (u : DebtUnit) (day cut : Nat)
+    (terms : sale.price.terms = .equivalent u v) (positive : sale.price.amount ≠ 0)
+    (credited : t.wire.performanceDay = some day) (visible : day ≤ cut)
+    (rubles : t.paid.medium = .rubles) (missing : v.rateOn e u day = .error .rateEvidenceMissing) :
+    balanceAsOf sale e [t] cut = .error .rateEvidenceMissing := by
+  simp [balanceAsOf,List.foldlM,credited,Nat.not_lt_of_ge visible,book,terms,
+    Clause.rule,PaymentRule.medium,rubles,Nominal.whole,positive,PaymentRule.atPayment,
+    missing,Nat.not_lt_zero,bind,Except.bind,pure,Except.pure]
+
 /-- Какое исполнение цены причиталось бы при платеже в указанный день.
 В этот расчёт передаётся остаток после уже учтённых переводов. -/
 def claimOn (sale : Sale Party Item Price) (e : Evidence) (b : Balance) (day : Nat) :

@@ -103,6 +103,20 @@ example :
 
 private def waived : Record String String := ⟨n.passive.target,"частичное прекращение",t 8,.part ⟨40000,60000⟩,
   yes,.event (.contract "соглашение") yes⟩
+-- Перестановка равных по времени проводок сохраняет их кратность и адреса.
+private def postingSample (entries : List Setoff.Match) (rows : List (Record String String)) : Result String :=
+  ⟨t 20,{book with records := rows},entries⟩
+
+example :
+    let a : Setoff.Match := ⟨n.id,t 14,t 18,0,0,1,(contract,price.id)⟩
+    let b := {a with passiveStart := 1}
+    let other := {waived with target := n.active.target}
+    let original := postingSample [a,a,b] [waived,other]
+    original.agreesOnPostings (postingSample [b,a,a] [other,waived]) = true ∧
+    original.agreesOnPostings (postingSample [a,b,b] [waived,other]) = false ∧
+    original.agreesOnPostings (postingSample [a,a,b] [waived,waived]) = false := by
+  exact ⟨rfl,rfl,rfl⟩
+
 private def holes := do
   let r ← evaluate {book with records := [waived]} [n] (t 20)
   let again ← evaluate r.book [n,n] (t 20)

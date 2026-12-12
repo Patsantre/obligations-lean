@@ -62,6 +62,63 @@ def datedMain [DecidableEq Act] (debtor creditor : Party) (f : Facultative (Cont
     | none => main
   ⟨⟨debtor, creditor, f.main⟩, due, history⟩
 
+theorem mustTakeAt_iff [DecidableEq P] (f : Facultative P) (agreementOn due : Nat)
+    (late : Bool) (main : PerformanceHistory) (t : SubstituteTender P) (day : Nat) :
+    MustTakeAt f agreementOn due late main t day ↔
+      t.offeredOn ≤ day ∧ mayTender f agreementOn due late main t = true := by
+  constructor
+  · intro h
+    exact ⟨h.1,h.2.1⟩
+  · rintro ⟨time,ok⟩
+    refine ⟨time,ok,rfl,?_⟩
+    simp [mayTender] at ok
+    exact ok.1.1.1
+
+/-- Последний день расчёта при зачтённой замене. История исполнения
+самого основного предоставления учитывается отдельно. -/
+def substituteCut [DecidableEq P] (f : Facultative P) (agreementOn due : Nat)
+    (late : Bool) (main : PerformanceHistory) (t : SubstituteTender P) (day : Nat) :=
+  match t.creditedOn with
+  | none => day
+  | some d => if mayTender f agreementOn due late main t then min day d else day
+
+theorem substitute_periods [DecidableEq Act] (debtor creditor : Party) (f : Facultative (Content Act))
+    (agreementOn due : Nat) (late : Bool) (main : PerformanceHistory)
+    (t : SubstituteTender (Content Act)) (start day : Nat) :
+    (datedMain debtor creditor f agreementOn due late main t).history.missedPeriods start day =
+      main.missedPeriods start (substituteCut f agreementOn due late main t day) := by
+  cases credit : t.creditedOn with
+  | none => simp [datedMain,credit,substituteCut]
+  | some d =>
+    cases main with
+    | pending =>
+      cases ok : mayTender f agreementOn due late .pending t <;>
+        simp [datedMain,substituteCut,credit,ok,dischargedBy,PerformanceHistory.missedPeriods]
+    | fulfilled e =>
+      cases ok : mayTender f agreementOn due late (.fulfilled e) t <;>
+        simp [datedMain,substituteCut,credit,ok,dischargedBy,PerformanceHistory.missedPeriods]
+      by_cases first : d < e.day <;> simp [first] <;> omega
+
+theorem substitute_outstanding [DecidableEq Act] (debtor creditor : Party) (f : Facultative (Content Act))
+    (agreementOn due : Nat) (late : Bool) (main : PerformanceHistory)
+    (t : SubstituteTender (Content Act)) (day : Nat) :
+    (datedMain debtor creditor f agreementOn due late main t).DueAndOutstanding day ↔
+      (DatedDuty.mk ⟨debtor,creditor,f.main⟩ due main).DueAndOutstanding day ∧
+      ¬ (MustTakeAt f agreementOn due late main t day ∧ ∃ d, t.creditedOn = some d ∧ d ≤ day) := by
+  rw [mustTakeAt_iff]
+  cases credit : t.creditedOn with
+  | none => simp [datedMain,credit,DatedDuty.DueAndOutstanding]
+  | some d =>
+    have offered := t.creditAfterOffer d credit
+    cases main with
+    | pending =>
+      cases ok : mayTender f agreementOn due late .pending t <;>
+        simp [datedMain,credit,ok,dischargedBy,DatedDuty.DueAndOutstanding] <;> omega
+    | fulfilled e =>
+      cases ok : mayTender f agreementOn due late (.fulfilled e) t <;>
+        simp [datedMain,credit,ok,dischargedBy,DatedDuty.DueAndOutstanding]
+      by_cases first : d < e.day <;> simp [first] <;> omega
+
 theorem cannotCompelSubstitute (f : Facultative (Content Act)) (deadline : Deadline .debtor)
     (term : Term) (cal : Calendar) (day : Nat) :
     ¬ MayDemandAfterInaction f .principalWithSubstitute deadline term cal day f.substitute := by

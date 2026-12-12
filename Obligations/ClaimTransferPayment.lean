@@ -291,7 +291,7 @@ def Account.forwardAgent [DecidableEq Key] [DecidableEq Party] [DecidableEq Item
   let next := {s with atAgents := (origin, updated) :: s.atAgents.filter (fun row => row.1 != origin)}
   return next.recordReceipt r.recipient r.quantity
 
-private def File.payHolder [DecidableEq Key] [DecidableEq Party] (f : File Key Party Item)
+def File.payHolder [DecidableEq Key] [DecidableEq Party] (f : File Key Party Item)
     (s : Account Key Party f.claim.quantity) (id : Key) (atTime : Moment) (r : Payment Party Item)
     (forRetained : Option Nat := none) : Except Issue (Account Key Party f.claim.quantity) := do
   if r.quantity = 0 then return s
@@ -324,7 +324,7 @@ private def File.payHolder [DecidableEq Key] [DecidableEq Party] (f : File Key P
     if n = .effective then return ← s.payNamed r.quantity forRetained
   return {s with otherUnapplied := s.otherUnapplied+r.quantity}
 
-private def File.pay [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (f : File Key Party Item)
+def File.pay [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (f : File Key Party Item)
     (s : Account Key Party f.claim.quantity) (id : Key) (atTime : Moment) (r : Payment Party Item)
     (allocation : Option Nat) : Except Issue (Account Key Party f.claim.quantity) := do
   if r.payer != f.claim.debtor || r.item != f.claim.item then throw .wrongReceipt
@@ -383,6 +383,50 @@ def File.post [DecidableEq Key] [DecidableEq Party] [DecidableEq Item]
     return s.forwardLot original a r.recipient already fresh
   | .pay r => f.pay s row.id row.time r none
   | .payAllocated r n => f.pay s row.id row.time r (some n)
+
+/-- В состоявшейся уступке должник платит надлежащему кредитору
+с прямым указанием его доли. Поступление цессионарию учитывается ещё
+и в отношениях кредиторов, не уменьшая основной долг второй раз. -/
+theorem File.postDesignated [DecidableEq Key] [DecidableEq Party] [DecidableEq Item]
+    (f : File Key Party Item) (s : Account Key Party f.claim.quantity) (id : Key) (t : Moment)
+    (cash : Nat) (side : Bool) (passed : s.finding = .passed)
+    (holders : s.holder ≠ f.claim.creditor) (newParty : f.claim.debtor ≠ s.holder)
+    (oldParty : f.claim.debtor ≠ f.claim.creditor) :
+    let who := if side then f.claim.creditor else s.holder
+    let row : Entry Key (Posting Key Party Item) := ⟨f.claim.id,id,t,
+      .payAllocated ⟨f.claim.debtor,who,f.claim.item,cash,false⟩ (if side then cash else 0)⟩
+    let balances := fun (a : Account Key Party f.claim.quantity) =>
+      (a.holder,a.remaining,a.retained,a.discharged,a.otherUnapplied)
+    (f.post s row).map balances = .ok (balances (s.credit cash side)) := by
+  by_cases credited : s.remaining - (s.remaining - min (s.remaining - s.retained) cash) = 0 <;>
+    cases side <;> by_cases zero : cash = 0 <;>
+    simp [File.post,Posting.selfPayment,File.pay,File.payHolder,Account.payOriginal,Account.recordReceipt,
+      Account.credit,Account.holderBalance,holders,newParty,oldParty,passed,Finding.passes,
+      Finding.protectsAssignorNotice,zero,credited,Nat.not_lt_zero,Option.any,Except.map,pure,Except.pure,bind,Except.bind] <;>
+    (try split) <;> simp_all [Account.holderBalance]
+
+private theorem Account.credit_zero (s : Account Key Party originalAmount) (side : Bool) :
+    s.credit 0 side = s := by cases s; cases side <;> simp [Account.credit]
+
+/-- Платёж прежнему кредитору, целиком назначенный на уступленную часть.
+По результатам уведомления проводка либо погашает долг, либо сохраняет
+ошибочное поступление для отдельного учёта. -/
+theorem File.postFormer [DecidableEq Key] [DecidableEq Party] [DecidableEq Item]
+    (f : File Key Party Item) (s : Account Key Party f.claim.quantity) (id : Key) (t : Moment)
+    (cash : Nat) (positive : cash ≠ 0) (passed : s.finding = .passed)
+    (different : f.claim.creditor ≠ s.holder) (parties : f.claim.debtor ≠ f.claim.creditor)
+    (ordinary : s.canStillPayOld = false) :
+    let row : Entry Key (Posting Key Party Item) := ⟨f.claim.id,id,t,
+      .payAllocated ⟨f.claim.debtor,f.claim.creditor,f.claim.item,cash,false⟩ 0⟩
+    f.post s row = (do
+      let reports ← noticeResults f.notices f.proposal t f.proofs
+      let protectedOld ← consistentNotice (reports.map fun n => n.state = .absent || n.state = .oldAgain)
+      if protectedOld then
+        return (s.credit cash).storeOld id {credited := min s.holderBalance cash}
+      else return s.storeOld id {misdirected := cash,possibleAssigned := min s.holderBalance cash}) := by
+  simp [File.post,Posting.selfPayment,File.pay,File.payHolder,positive,passed,Finding.passes,
+    different,parties,ordinary,Account.credit_zero,Option.any,Nat.not_lt_zero,bind,Except.bind,pure,Except.pure]
+  repeat' split <;> simp_all
 
 def File.move [DecidableEq Key] [DecidableEq Party] (f : File Key Party Item)
     (s : Account Key Party f.claim.quantity) : Except Issue (Account Key Party f.claim.quantity) := do

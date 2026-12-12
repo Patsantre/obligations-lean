@@ -84,7 +84,7 @@ def fromThirdPayment [DecidableEq Key] [DecidableEq Party] [DecidableEq Item]
   let id := (sales.contract tender.contract).id
   if !f.claim.monetary || m.right != id || m.debtor != sales.buyer || m.fromParty != sales.seller ||
       m.toParty != p.payer then throw .differentRight
-  let statutory := match p.internalBasis with | .statutoryTransfer => true | .governedByAgreement => false
+  let statutory := match p.internalBasis with | .statutoryTransfer => true | .governedByAgreement | .noStatutoryClaim => false
   let noPayment : Case Key Party Item := ⟨f,.performance (.thirdParty statutory) id,oneCredit f id 0 0,[]⟩
   let some receipt := p.file.handover.creditEvent | return noPayment
   if receipt.day != m.effective.day then return noPayment

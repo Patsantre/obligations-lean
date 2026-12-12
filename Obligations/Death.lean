@@ -75,7 +75,7 @@ inductive Issue where
 
 /-- Остаток берётся на открытие наследства. Книга содержит события прежних
 сторон, последующие операции с наследниками поступают в их адресный журнал. -/
-private def Event.opening [DecidableEq Party] (e : Event Party) (bond : Bond Party) (side : Side)
+def Event.opening [DecidableEq Party] (e : Event Party) (bond : Bond Party) (side : Side)
     (b : Book String Party) (cut asOf : Moment) : Except Issue Nat := do
   if bond.side != side || (← (e.status bond cut asOf).mapError Issue.history) != .passes then throw .scope
   let h ← (b.history bond.key e.when asOf).mapError Issue.history
@@ -150,13 +150,32 @@ structure Applicant (Party : Type) where
 
 inductive Arrears (Party : Type) where
   | noneDue | claim (person : Party) (amount : Nat) | awaitingApplicants (amount : Nat) | estate (amount : Nat)
+  | identityUnresolved (amount : Nat) | extinguishedByIdentity (amount : Nat)
   deriving DecidableEq
+
+/-- Сарбаш, с. 322–323 и 334. Прямого ответа для единственного получателя,
+который сам обязан по выплате, в этих параграфах нет. Применение общего
+правила совпадения к накопившейся выплате — отдельная реконструкция. -/
+def Arrears.forRecipient [DecidableEq Party] (payer who : Party) (amount : Nat)
+    (rule : ClaimTransfer.IdentityRule) : Arrears Party :=
+  if payer = who then
+    match rule with
+    | .unresolved => .identityUnresolved amount
+    | .ordinary => .extinguishedByIdentity amount
+    | .byStatute _ | .byNature _ => .claim who amount
+  else .claim who amount
+
+theorem Arrears.ordinary_claim_iff [DecidableEq Party] (payer who recipient : Party)
+    (amount claimed : Nat) :
+    forRecipient payer who amount .ordinary = .claim recipient claimed ↔
+      payer ≠ who ∧ who = recipient ∧ amount = claimed := by
+  by_cases h : payer = who <;> simp [forRecipient, h]
 
 /-- Два периода возмещения вреда. На дату смерти уже причитавшиеся суммы
 вычисляются по графику главы 2 и банковским зачислениям. В этой модели
 смерть последовала в конце дня. Конец четырёх календарных месяцев задаётся
 по календарю дела. При нескольких управомоченных нужна разбивка суммы. -/
-def Event.healthArrears [DecidableEq Party] [DecidableEq Bank] (e : Event Party)
+private def Event.accruedEntitlement [DecidableEq Party] [DecidableEq Bank] (e : Event Party)
     (a : MaintenancePayments.Award Party) (rows : List (MaintenancePayments.Transfer Bank Place))
     (deadline cut asOf : Moment) (applicants : List (Applicant Party)) : Except Issue (Arrears Party) := do
   if asOf.before cut || cut.before e.when || deadline.before e.when || e.person != a.recipient ||
@@ -183,5 +202,27 @@ def Event.healthArrears [DecidableEq Party] [DecidableEq Bank] (e : Event Party)
   | [who] => return .claim who amount
   | [] => return if cut.before deadline then .awaitingApplicants amount else .estate amount
   | _ => throw .recipients
+
+def Event.healthArrears [DecidableEq Party] [DecidableEq Bank] (e : Event Party)
+    (a : MaintenancePayments.Award Party) (rows : List (MaintenancePayments.Transfer Bank Place))
+    (deadline cut asOf : Moment) (applicants : List (Applicant Party))
+    (identityRule := ClaimTransfer.IdentityRule.unresolved) : Except Issue (Arrears Party) :=
+  (e.accruedEntitlement a rows deadline cut asOf applicants).map fun
+    | .claim who amount => Arrears.forRecipient a.payer who amount identityRule
+    | other => other
+
+/-- При обычном совпадении ни один допустимый путь через журнал платежей,
+срок подачи и доказательства заявителей не создаёт требования к самому себе. -/
+theorem Event.healthArrears_no_self_claim [DecidableEq Party] [DecidableEq Bank] (e : Event Party)
+    (a : MaintenancePayments.Award Party) (rows : List (MaintenancePayments.Transfer Bank Place))
+    (deadline cut asOf : Moment) (applicants : List (Applicant Party)) (amount : Nat) :
+    e.healthArrears a rows deadline cut asOf applicants .ordinary ≠ .ok (.claim a.payer amount) := by
+  unfold healthArrears
+  cases e.accruedEntitlement a rows deadline cut asOf applicants with
+  | error => simp [Except.map]
+  | ok outcome =>
+    cases outcome <;> simp [Except.map, Arrears.ordinary_claim_iff] <;>
+      exact fun distinct equal => (distinct equal.symm).elim
+
 
 end Obligations.Death

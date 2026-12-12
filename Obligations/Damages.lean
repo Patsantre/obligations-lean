@@ -54,6 +54,8 @@ inductive Credit (Key : Type) where
   /-- Фактически устранена эта часть конкретного реального ущерба.
   Денежная оценка дана по тому же основанию, что и оценка потери. -/
   | restored (head : Key) | paidDamages | paidPenalty | paidInterest395
+  /-- Зачисление в счёт судебной неустойки по указанному судебному акту. -/
+  | paidCourtAward (judgment : Key)
   deriving DecidableEq
 
 structure Receipt (Key Party : Type) where
@@ -75,6 +77,13 @@ structure PenaltyAward (Key Party : Type) where
   /-- Последний момент нарушения, за который рассчитана данная сумма. -/
   accruedThrough : Moment
   known : Moment
+
+/-- Хронология самого решения и его доступность на выбранном срезе. -/
+def PenaltyAward.checkPeriod (p : PenaltyAward Key Party) (cut asOf : Moment) :
+    Except (Issue Key) Unit :=
+  if p.accruedThrough.before p.ref.occurred || p.known.before p.accruedThrough then .error .chronology
+  else if cut.before p.accruedThrough || asOf.before p.known then .error .penaltyEvidence
+  else .ok ()
 
 structure Gain (Key : Type) where
   earned : Moment
@@ -158,8 +167,22 @@ structure Loss where
 
 def Loss.net (s : Loss) := s.actual-s.restored+s.profit-s.furtherReduction404
 
-def File.assessLoss [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (receipts : List (Receipt Key Party))
-    (cut asOf : Moment) : Except (Issue Key) Loss := do
+/-- Новые расходы по тому же нарушению не изменяют размер вычета из
+охваченной решением суммы. Остаток совпадает с раздельным учётом статей. -/
+theorem netAfterLaterExpense [DecidableEq Key] [DecidableEq Party]
+    (review : CreditorConduct.Review Key Party) (ref : Ref Key Party) (currency : Key)
+    (cut asOf : Moment) (covered earlierExclusion deduction later : Nat)
+    (checked : review.deduction ref currency cut asOf covered earlierExclusion = .ok deduction) :
+    (Loss.mk (covered + later) 0 0 (min deduction (covered + later))).net =
+      (Loss.mk covered 0 0 deduction).net + later := by
+  have bound := CreditorConduct.deductionBounded review ref currency cut asOf covered earlierExclusion deduction checked
+  simp only [Loss.net, Nat.sub_zero, Nat.add_zero]
+  omega
+
+/-- Потери после оценки отдельных статей и сумма уже учтённых
+исключений для общей проверки поведения кредитора. -/
+def File.itemize [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (receipts : List (Receipt Key Party))
+    (cut asOf : Moment) : Except (Issue Key) (Loss × Nat) := do
   if f.limitTerms.any (fun terms => terms.ref != f.ref) then throw .scope
   let actualOnly := (f.limitTerms.bind (·.statute)).any (·.actualOnly)
   let mut actual := 0
@@ -188,9 +211,19 @@ def File.assessLoss [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (
       let excluded := earlier.head?.getD 0
       prior404 := prior404+excluded
       if let some review ← CreditorConduct.select f.creditorConduct f.ref (.head h.id) cut then
-        let reduction ← review.deduction f.ref f.market.currency cut asOf (v.actual-returned+v.profit) excluded
-        if h.harm matches .actual _ then reducedActual := reducedActual+reduction
-        else reducedProfit := reducedProfit+reduction
+        let coveredNet ← match h.harm with
+          | .actual (.reviewedExpense _ _ stamp covered) => do
+            if stamp != review.throughTime then throw .scope
+            let earlier := receipts.filter fun row => !stamp.before row.when
+            let net := covered - sumCredits earlier (.restored h.id)
+            if net + excluded == 0 && review.order.any (fun o =>
+                !asOf.before o.known && (o.base != 0 || o.remaining != 0)) then
+              throw (.conflictingEntry review.id)
+            pure net
+          | _ => pure (v.actual-returned+v.profit)
+        let reduction ← review.deduction f.ref f.market.currency cut asOf coveredNet excluded
+        if h.harm matches .actual _ then reducedActual := reducedActual + min reduction (v.actual-returned)
+        else reducedProfit := reducedProfit + min reduction v.profit
   let mut incomeFloor := 0
   if !actualOnly then
     if let some gain := f.infringerIncome then
@@ -200,11 +233,15 @@ def File.assessLoss [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (
         if caused then incomeFloor ← gain.amount.value f.market f.ref.episode asOf
   let fullProfit := max profit incomeFloor
   let headReduction := reducedActual + (fullProfit - max (profit-reducedProfit) incomeFloor)
-  let mut reduction := headReduction
+  return (⟨actual,fullProfit,restored,headReduction⟩,prior404+headReduction)
+
+def File.assessLoss [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (receipts : List (Receipt Key Party))
+    (cut asOf : Moment) : Except (Issue Key) Loss := do
+  let (base,prior) ← f.itemize receipts cut asOf
+  let mut reduction := base.furtherReduction404
   if let some review ← CreditorConduct.select f.creditorConduct f.ref .allDamages cut then
-    reduction := reduction + (← review.deduction f.ref f.market.currency cut asOf
-      (actual-restored+fullProfit-headReduction) (prior404+headReduction))
-  return ⟨actual,fullProfit,restored,reduction⟩
+    reduction := reduction + (← review.deduction f.ref f.market.currency cut asOf base.net prior)
+  return {base with furtherReduction404 := reduction}
 
 def File.award [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (breach : Option (Breach Key Party))
     (cut asOf : Moment) (pay : Key → Nat → Act) : Except (Issue Key) (Award Party Act) := do
@@ -214,10 +251,10 @@ def File.award [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (breac
   let duty := Money.paymentDuty f.ref.debtor f.ref.creditor (pay f.market.currency)
   if let some p := f.penalty then
     if p.ref != f.ref || p.currency != f.market.currency then throw .scope
-    if p.accruedThrough.before f.ref.occurred || p.known.before p.accruedThrough then throw .chronology
-    if cut.before p.accruedThrough || asOf.before p.known then throw .penaltyEvidence
+    p.checkPeriod cut asOf
+    if !p.decision.orderedAmounts then throw .penaltyEvidence
     if let some review ← CreditorConduct.select f.creditorConduct f.ref .penalty cut then
-      if review.throughTime.day != p.accruedThrough.day || p.decision.after404 > p.decision.accrued then throw .penaltyEvidence
+      if review.throughTime.day != p.accruedThrough.day then throw .penaltyEvidence
       let further ← review.deduction f.ref f.market.currency cut asOf p.decision.after404
         (p.decision.accrued-p.decision.after404)
       if further != 0 then throw .penaltyEvidence

@@ -41,15 +41,56 @@ private def Direction.add (s : Direction n) (i : Fin n) : Direction n :=
   | .one j => if i = j then s else .competing
   | .competing => .competing
 
+def Demand.effectiveBy (d : Demand n) (t : Terms n) (day : Nat) : Bool :=
+  match d.delivery.day with
+  | some delivered => delivered ≤ day && t.dueFor d.claimant delivered && d.otherwiseEffective
+  | none => false
+
 /-- Действующие требования на момент передачи. Для событий в один день в
 список включены только уже предъявленные к этому моменту требования.
 Преждевременное требование в этих казусах нужно предъявить заново. -/
 def direction (t : Terms n) (notices : List (Demand n)) (day : Nat) : Direction n :=
-  notices.foldl (fun s d =>
-    match d.delivery.day with
-    | some whenDelivered => if whenDelivered ≤ day && t.dueFor d.claimant whenDelivered &&
-        d.otherwiseEffective then s.add d.claimant else s
-    | none => s) .free
+  notices.foldl (fun s d => if d.effectiveBy t day then s.add d.claimant else s) .free
+
+/-- Все и только действующие заявители, с учётом отсрочки именно этого лица. -/
+def Direction.represents (route : Direction n) (seen : Fin n → Prop) : Prop :=
+  match route with
+  | .free => ∀ i, ¬ seen i
+  | .one j => ∀ i, seen i ↔ i = j
+  | .competing => ∃ i j, seen i ∧ seen j ∧ i ≠ j
+
+private theorem represents_add (r : Direction n) (seen : Fin n → Prop) (i : Fin n)
+    (prior : r.represents seen) : (r.add i).represents (fun j => seen j ∨ i = j) := by
+  cases r with
+  | free => intro j; simp [prior j,eq_comm]
+  | one k =>
+    by_cases same : i = k
+    · subst k
+      simp only [Direction.add,if_pos rfl]
+      intro j
+      change (seen j ∨ i = j) ↔ j = i
+      rw [prior j]
+      exact ⟨fun h => h.elim id Eq.symm,Or.inl⟩
+    · simp only [Direction.add,if_neg same]
+      exact ⟨i,k,Or.inr rfl,Or.inl ((prior k).mpr rfl),same⟩
+  | competing =>
+    obtain ⟨a,b,ha,hb,distinct⟩ := prior
+    exact ⟨a,b,Or.inl ha,Or.inl hb,distinct⟩
+
+theorem direction_represents (t : Terms n) (notices : List (Demand n)) (day : Nat) :
+    (direction t notices day).represents
+      (fun i => ∃ d ∈ notices, d.effectiveBy t day = true ∧ d.claimant = i) := by
+  have run (ds : List (Demand n)) (r : Direction n) (seen : Fin n → Prop) (ok : r.represents seen) :
+      (ds.foldl (fun s d => if d.effectiveBy t day then s.add d.claimant else s) r).represents
+        (fun i => seen i ∨ ∃ d ∈ ds, d.effectiveBy t day = true ∧ d.claimant = i) := by
+    induction ds generalizing r seen with
+    | nil => simpa using ok
+    | cons d ds ih =>
+      by_cases yes : d.effectiveBy t day = true
+      · have next := ih _ _ (represents_add r seen d.claimant ok)
+        simpa [List.foldl,yes,List.mem_cons,or_and_right,exists_or,or_assoc] using next
+      · simpa [List.foldl,yes,List.mem_cons,or_and_right,exists_or] using ih r seen ok
+  simpa [direction] using run notices .free (fun _ => False) (fun _ => id)
 
 inductive ReceiptIssue where
   | anotherClaimant | competingDemands | unauthorized

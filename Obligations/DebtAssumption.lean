@@ -124,7 +124,7 @@ def Agreement.participants (a : Agreement Key Party) :=
   | .creditorAndIncoming => [a.ref.creditor,a.ref.incoming]
   | .three => [a.ref.original,a.ref.incoming,a.ref.creditor]
 
-private def Agreement.signed [DecidableEq Key] [DecidableEq Party] (a : Agreement Key Party)
+def Agreement.signed [DecidableEq Key] [DecidableEq Party] (a : Agreement Key Party)
     (f : Facts Key Party) (cut : Moment) : Option Moment := do
   let moments ← a.participants.mapM (fun p =>
     earliest ((f.assents.filter (fun s => s.ref == a.ref && s.signer == p && !cut.before s.effective)).map Assent.effective))
@@ -262,6 +262,137 @@ private def Agreement.review [DecidableEq Key] [DecidableEq Party] (a : Agreemen
 
 def Agreement.decide [DecidableEq Key] [DecidableEq Party] (a : Agreement Key Party) (f : Facts Key Party)
     (cut asOf : Moment) := a.review f cut asOf false
+
+/-- Согласованная редакция с одной датой волеизъявлений всех участников. -/
+def Agreement.simultaneous (a : Agreement K P) (signed : Moment) : List (Assent K P) :=
+  a.participants.map (fun p => ⟨a.ref,p,signed⟩)
+
+theorem Agreement.signed_simultaneous [DecidableEq K] [DecidableEq P] (a : Agreement K P)
+    (f : Facts K P) (signed cut : Moment) (entries : f.assents = a.simultaneous signed)
+    (oc : a.ref.original ≠ a.ref.creditor) (oi : a.ref.original ≠ a.ref.incoming)
+    (ci : a.ref.creditor ≠ a.ref.incoming) :
+    a.signed f cut = if cut.before signed then none else some signed := by
+  have no {x y : P} (d : x ≠ y) : (x == y) = false := by simpa using d
+  cases s : a.signers <;> cases t : cut.before signed <;>
+    simp [Agreement.signed,entries,Agreement.simultaneous,Agreement.participants,s,t,oc,oi,ci,
+      no oc,no oi,no ci,no (Ne.symm oc),no (Ne.symm oi),no (Ne.symm ci),earliest,earlier,ClaimTransfer.Future.later,
+      bind,Option.bind,pure,Seq.seq,List.mapM,List.mapM.loop,List.filter,Option.elim]
+
+/-- Согласие на конкретную сделку вручено первоначальному должнику в указанную дату. -/
+def Agreement.directConsent (a : Agreement K P) (date : Moment) : Message K P :=
+  ⟨a.ref,.consentToThisDeal,a.ref.creditor,a.ref.original,date,.received date,date⟩
+
+/-- Независимый расчёт обычного соглашения без особых условий об ответственности. -/
+def ordinaryOutcome (signers : Signers) (business : Business) (signed cut : Moment)
+    (consent delay : Option Moment) : Decision := Id.run do
+  if cut.before signed then return {finding := .notAgreed}
+  let pending := fun why => Decision.mk why .originalOnly (some signed) none false
+  if signers == .creditorAndIncoming && !(business.creditor && business.original) then
+    return pending .notBusiness
+  let mut start := signed
+  if signers == .debtors then
+    let some date := consent | return pending .noConsent
+    if cut.before date then return pending .noConsent
+    start := date
+  let date := delay.elim start (ClaimTransfer.Future.later start)
+  if cut.before date then return pending .notYetEffective
+  return ⟨.transferred, if signers == .creditorAndIncoming then .solidary else .replacement,
+    some signed,some date,false⟩
+
+theorem Agreement.ordinary_decision [DecidableEq K] [DecidableEq P] (a : Agreement K P)
+    (f : Facts K P) (signed cut known : Moment) (consent : Option Moment)
+    (current : known.before cut = false) (covered : f.completeThrough.before known = false)
+    (oc : a.ref.original ≠ a.ref.creditor) (oi : a.ref.original ≠ a.ref.incoming)
+    (ci : a.ref.creditor ≠ a.ref.incoming) (clause : a.clause = .ordinary)
+    (form : f.form = none) (advance : f.advance = [])
+    (msgs : f.messages = (consent.map a.directConsent).toList)
+    (entries : f.assents = a.simultaneous signed)
+    (ordered : ∀ t, consent = some t → t.before signed = false) :
+    a.decide f cut known = .ok (ordinaryOutcome a.signers a.business signed cut consent a.notBefore) := by
+  have signatures := a.signed_simultaneous f signed cut entries oc oi ci
+  have no {x y : P} (d : x ≠ y) : (x == y) = false := by simpa using d
+  cases pending : cut.before signed
+  case true =>
+    simp [Agreement.decide,Agreement.review,current,covered,no oc,no oi,no ci,signatures,pending,
+      ordinaryOutcome,Id.run,pure,Except.pure,bind,Except.bind]
+  case false =>
+    cases who : a.signers
+    case debtors =>
+      cases consent with
+      | none =>
+        simp [Agreement.decide,Agreement.review,current,covered,no oc,no oi,no ci,signatures,pending,
+          ordinaryOutcome,Id.run,who,Agreement.arrangement,clause,form,advance,Agreement.arrivals,msgs,
+          Arrivals.first,earliest,pure,Except.pure,bind,Except.bind,List.forIn,List.forIn.loop]
+      | some stamp =>
+        have seq := ordered stamp rfl
+        have self : stamp.before stamp = false := by simp [Moment.before]
+        by_cases arrived : cut.before stamp = true
+        · simp [Agreement.decide,Agreement.review,current,covered,no oc,no oi,no ci,signatures,pending,
+            ordinaryOutcome,Id.run,who,Agreement.arrangement,clause,form,advance,Agreement.arrivals,msgs,
+            Agreement.directConsent,Arrivals.add,arrived,seq,Arrivals.first,earliest,pure,Except.pure,
+            bind,Except.bind,List.forIn,List.forIn.loop]
+        · have visible : known.before stamp = false := by
+            simp [Moment.before] at current arrived ⊢
+            omega
+          cases delayed : cut.before (a.notBefore.elim stamp (ClaimTransfer.Future.later stamp)) <;>
+            simp [Agreement.decide,Agreement.review,current,covered,no oc,no oi,no ci,signatures,pending,
+              ordinaryOutcome,Id.run,who,Agreement.arrangement,clause,form,advance,Agreement.arrivals,msgs,
+              Agreement.directConsent,Arrivals.add,arrived,visible,self,seq,Arrivals.first,earliest,
+              pure,Except.pure,bind,Except.bind,List.forIn,List.forIn.loop,delayed] <;> split <;> rfl
+    case creditorAndIncoming =>
+      cases bc : a.business.creditor <;> cases bo : a.business.original <;>
+        cases delayed : cut.before (a.notBefore.elim signed (ClaimTransfer.Future.later signed)) <;>
+        simp [Agreement.decide,Agreement.review,current,covered,no oc,no oi,no ci,signatures,pending,
+          ordinaryOutcome,Id.run,who,Agreement.arrangement,bc,bo,clause,form,delayed,pure,Except.pure,bind,Except.bind] <;> split <;> rfl
+    case three =>
+      cases delayed : cut.before (a.notBefore.elim signed (ClaimTransfer.Future.later signed)) <;>
+        simp [Agreement.decide,Agreement.review,current,covered,no oc,no oi,no ci,signatures,pending,
+          ordinaryOutcome,Id.run,who,Agreement.arrangement,clause,form,delayed,pure,Except.pure,bind,Except.bind] <;> split <;> rfl
+
+/-- Для предварительного согласия отдельно проверяются соглашение должников и
+доставка уведомления кредитору. В этом деле мандат охватывает любого нового
+должника по названному долгу и действует в силу договора. -/
+theorem Agreement.advance_decision [DecidableEq K] [DecidableEq P] (a : Agreement K P)
+    (f : Facts K P) (signed cut known : Moment) (notice : Option Moment) (mandate : K) (granted : Moment)
+    (who : a.signers = .debtors) (prior : granted.before signed = true)
+    (current : known.before cut = false) (covered : f.completeThrough.before known = false)
+    (oc : a.ref.original ≠ a.ref.creditor) (oi : a.ref.original ≠ a.ref.incoming)
+    (ci : a.ref.creditor ≠ a.ref.incoming) (clause : a.clause = .ordinary) (form : f.form = none)
+    (advance : f.advance = [⟨mandate,a.ref.contract,a.ref.debt,a.ref.creditor,a.ref.original,
+      none,granted,none,true⟩])
+    (msgs : f.messages = (notice.map (fun date => Message.mk a.ref .completedTransfer a.ref.incoming
+      a.ref.creditor date (.received date) date)).toList)
+    (entries : f.assents = a.simultaneous signed) (ordered : ∀ t, notice = some t → t.before signed = false) :
+    let d := ordinaryOutcome .debtors a.business signed cut notice a.notBefore
+    a.decide f cut known = .ok (if d.finding = .noConsent then {d with finding := .awaitingNotice} else d) := by
+  have signatures := a.signed_simultaneous f signed cut entries oc oi ci
+  have no {x y : P} (d : x ≠ y) : (x == y) = false := by simpa using d
+  cases pending : cut.before signed
+  case true =>
+    simp [Agreement.decide,Agreement.review,current,covered,no oc,no oi,no ci,signatures,pending,
+      ordinaryOutcome,Id.run,pure,Except.pure,bind,Except.bind]
+  case false =>
+    cases notice with
+    | none =>
+      simp [Agreement.decide,Agreement.review,current,covered,no oc,no oi,no ci,signatures,pending,
+        ordinaryOutcome,Id.run,who,Agreement.arrangement,clause,form,advance,Agreement.arrivals,msgs,
+        Advance.live,Option.any,prior,Arrivals.first,earliest,pure,Except.pure,bind,Except.bind,List.forIn,List.forIn.loop]
+    | some stamp =>
+      have seq := ordered stamp rfl
+      have self : stamp.before stamp = false := by simp [Moment.before]
+      by_cases arrived : cut.before stamp = true
+      · simp [Agreement.decide,Agreement.review,current,covered,no oc,no oi,no ci,signatures,pending,
+          ordinaryOutcome,Id.run,who,Agreement.arrangement,clause,form,advance,Agreement.arrivals,msgs,
+          Advance.live,Option.any,prior,Arrivals.add,arrived,seq,Arrivals.first,earliest,pure,Except.pure,
+          bind,Except.bind,List.forIn,List.forIn.loop]
+      · have visible : known.before stamp = false := by
+          simp [Moment.before] at current arrived ⊢
+          omega
+        simp [Agreement.decide,Agreement.review,current,covered,no oc,no oi,no ci,signatures,pending,
+          ordinaryOutcome,Id.run,who,Agreement.arrangement,clause,form,advance,Agreement.arrivals,msgs,
+          Advance.live,Option.any,prior,Arrivals.add,arrived,visible,self,seq,Arrivals.first,earliest,pure,Except.pure,
+          bind,Except.bind,List.forIn,List.forIn.loop]
+        split <;> rfl
 
 /-- Специальное основание перенайма без согласия арендодателя установлено
 вызывающим расчётом. Волеизъявления арендаторов, форму и срок проверяем как обычно. -/

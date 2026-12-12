@@ -110,7 +110,7 @@ def Event.election (event : Event P) (a : ChoiceOfPerformance.Alternative P) [De
 
 /-- Берём самое раннее состоявшееся волеизъявление. Если несколько событий
 пришлись на один день, список передаёт установленную очерёдность внутри дня. -/
-private def earlier {a : ChoiceOfPerformance.Alternative P} : Option (Election a) → Option (Election a) → Option (Election a)
+def earlier {a : ChoiceOfPerformance.Alternative P} : Option (Election a) → Option (Election a) → Option (Election a)
   | prior, none => prior
   | none, next => next
   | some old, some next => if next.day < old.day then some next else some old

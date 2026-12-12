@@ -55,6 +55,10 @@ def JointAccount.post {coverage : JointCoverage n face} (a : JointAccount covera
     | .surety i => fun j => a.paidBySurety j + (if i = j then credited else 0)
   ⟨a.external.post source.index amount, paid⟩
 
+/-- Фактические расходы поручителя включают только зачтённые кредитором выплаты. -/
+def JointAccount.outlay {coverage : JointCoverage n face} (a : JointAccount coverage) (i : Fin n) : Nat :=
+  a.paidBySurety i
+
 def JointAccount.creditorClaims {Party : Type} {coverage : JointCoverage n face}
     (a : JointAccount coverage) (p : Parties Party n) (debtor : Party) (i : Fin n) :=
   (Money.paymentDuty debtor p.opposite id a.external.remaining,

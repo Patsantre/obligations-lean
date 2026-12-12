@@ -119,4 +119,20 @@ theorem deductionBounded [DecidableEq Key] [DecidableEq Party] (r : Review Key P
     simp [Review.deduction,h,Except.map] at result
     omega
 
+/-- Расчёт по датированному решению на уже частично уменьшенной базе. -/
+theorem orderedDeduction [DecidableEq Key] [DecidableEq Party] (r : Review Key Party)
+    (cut known : Moment) (o : Order) (net prior : Nat)
+    (dated : known.before cut = false) (start : r.throughTime.before r.ref.occurred = false)
+    (closed : r.evidenceClosed.any (·.before r.throughTime) = false)
+    (afterScope : o.known.before r.throughTime = false)
+    (afterClose : r.evidenceClosed.any (o.known.before ·) = false)
+    (inScope : cut.before r.throughTime = false) (visible : known.before o.known = false)
+    (order : r.order = some o) (base : o.base = net + prior) (positive : net + prior ≠ 0)
+    (bound : o.remaining ≤ net)
+    (power : r.power known = .mayReduce ∨ (r.power known = .mustReduce ∧ o.remaining ≠ net + prior)) :
+    r.deduction r.ref r.currency cut known net prior = .ok (net - o.remaining) := by
+  obtain may | ⟨must,strict⟩ := power <;>
+    simp_all [Review.deduction,Review.retained,Option.any,Option.filter,Except.map,
+      bind,Except.bind,pure,Except.pure,Nat.not_lt_of_ge]
+
 end Obligations.Damages.CreditorConduct

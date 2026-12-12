@@ -251,6 +251,13 @@ def Terms.amount [DecidableEq Id] [DecidableEq Party] (t : Terms Id Party) (day 
   let limit := t.remainingLimit day journal
   (t.availableTotal day debts journal loss (hearing.map Hearing.toPleas) limit).map (bounded limit)
 
+theorem Terms.invalidAmount [DecidableEq Id] [DecidableEq Party] (t : Terms Id Party)
+    (day : Nat) (debts : List (Debt Id Party)) (journal : List (Receipt Id))
+    (loss : Option (Id × Impairment)) (hearing : Option (Hearing Id Party)) (why : Issue)
+    (invalid : t.check = .error why) :
+    t.amount day debts journal loss hearing = .error why := by
+  simp [Terms.amount,Terms.availableTotal,invalid,bind,Except.bind,Except.map]
+
 theorem withinAgreedLimitAtHearing [DecidableEq Id] [DecidableEq Party] (t : Terms Id Party)
     (day limit amount : Nat) (debts : List (Debt Id Party)) (journal : List (Receipt Id))
     (loss : Option (Id × Impairment)) (hearing : Option (Hearing Id Party)) (agreed : t.totalPaymentLimit = some limit)
@@ -284,5 +291,50 @@ def Terms.claim [DecidableEq Id] [DecidableEq Party] (t : Terms Id Party) (day :
     (debts : List (Debt Id Party)) (journal : List (Receipt Id)) (loss := none) (hearing := none) := do
   let amount ← t.amount day debts journal loss hearing
   return Money.paymentDuty t.surety t.creditor (fun x => x) amount
+
+private theorem bounded_le (lim : Option Nat) (x : Nat) : bounded lim x ≤ x := by
+  cases lim with
+  | none => exact Nat.le_refl _
+  | some _ => exact Nat.min_le_left _ _
+
+private theorem dispute_le [DecidableEq Id] [DecidableEq Party] (t : Terms Id Party)
+    (d : Debt Id Party) (day : Nat) (journal : List (Receipt Id)) (h : Pleas Id Party)
+    (plain : d.charges = {}) :
+    ∃ n, disputedAmount t d day journal h = .ok n ∧ n ≤ d.overduePrincipal := by
+  have recovers (x : Nat) (f : Id → Nat) :
+      h.recoverable d.debtor d.creditor day (t.route == .subsidiary) d.demand.directlyRecoverable x f ≤ x := by
+    unfold Pleas.recoverable
+    split <;> (try dsimp only) <;> split <;> first | exact Nat.sub_le .. | exact Nat.le_refl _ | split <;> omega
+  by_cases bar : h.barsSuit = true
+  · exact ⟨0,by simp [disputedAmount,bar,pure,Except.pure],Nat.zero_le _⟩
+  simp [disputedAmount,bar,Debt.covered,plain,pure,Except.pure,bind,Except.bind]
+  apply Nat.le_trans (recovers ..)
+  split <;> omega
+
+/-- Если передан только остаток основного долга, возражения, утрата
+обеспечения и общий лимит не могут увеличить взыскание сверх остатка. -/
+theorem principal_bound [DecidableEq Id] [DecidableEq Party] (t : Terms Id Party)
+    (d : Debt Id Party) (day : Nat) (journal : List (Receipt Id))
+    (loss : Option (Id × Impairment)) (hearing : Option (Hearing Id Party)) (n : Nat)
+    (plain : d.charges = {}) (run : t.amount day [d] journal loss hearing = .ok n) :
+    n ≤ d.overduePrincipal := by
+  cases check : t.check with
+  | error e => rw [t.invalidAmount _ _ _ _ _ _ check] at run; contradiction
+  | ok u =>
+    cases u
+    let h := ((hearing.map Hearing.toPleas).filter (fun h => h.secured == d.id)).getD {secured := d.id}
+    obtain ⟨x,yes,le⟩ := dispute_le t d day journal h plain
+    simp only [Terms.amount,Terms.availableTotal,check,bind,Except.bind,pure,Except.pure] at run
+    split at run
+    · injection run with eq
+      subst n
+      exact Nat.le_trans (bounded_le ..) (Nat.zero_le _)
+    · dsimp [h] at yes
+      cases sel : t.selects d.id d.debtor d.creditor <;>
+        cases ready : t.route.ready d.demand <;>
+        simp [forIn,List.forIn,List.forIn.loop,bind,Except.bind,pure,Except.pure,
+              sel,ready,yes,Except.map] at run <;> subst n
+      all_goals apply Nat.le_trans (bounded_le ..)
+      all_goals first | exact Nat.zero_le _ | exact Nat.le_trans (Nat.sub_le ..) (Nat.le_trans (bounded_le ..) le)
 
 end Obligations.Surety

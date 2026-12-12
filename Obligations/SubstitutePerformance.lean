@@ -199,6 +199,7 @@ def Case.principalShares [DecidableEq Id] (c : Case s) (event : Option AmountOnD
   let (receipt, _) ← c.applyEvent event
   match c.internalBasis with
   | .governedByAgreement => return none
+  | .noStatutoryClaim => return some ⟨(receipt.after.debt c.side).principal, 0⟩
   | .statutoryTransfer =>
     let before := (c.opening.debt c.side).principal
     let after := (receipt.after.debt c.side).principal

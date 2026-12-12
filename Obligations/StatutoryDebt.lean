@@ -180,6 +180,37 @@ def Case.atTime [DecidableEq Key] [DecidableEq Party] (c : Case Key Party Item)
   if possible && !back && r.occurred.before first then throw .evidence
   return {result with effective := some (if back || first.before r.occurred then r.occurred else first)}
 
+/-- При одном принявшем наследнике дата открытия наследства определяет переход,
+а сведения о стоимости наследства составляют отдельный предел ответственности. -/
+theorem Case.singleHeir [DecidableEq Key] [DecidableEq Party] (c : Case Key Party Item)
+    (heir : Party) (value : Option Nat) (accepted cut known : Moment)
+    (ground : c.ground = .inheritance (.decided true c.ref.occurred) (.decided true c.ref.occurred)
+      (.decided true accepted) [⟨heir,.decided true accepted,value⟩])
+    (ordinary : c.consent = .ordinary)
+    (scope : c.ref.debt = c.debt.claim.id ∧ c.ref.contract = c.debt.contract ∧
+      c.ref.predecessor = c.debt.claim.debtor ∧ c.ref.creditor = c.debt.claim.creditor)
+    (different : c.ref.creditor ≠ c.ref.predecessor ∧ heir ≠ c.ref.creditor ∧ heir ≠ c.ref.predecessor)
+    (dates : cut.before c.debt.time = false ∧ known.before cut = false ∧
+      c.ref.occurred.before c.debt.time = false ∧
+      (!c.debt.includeOpening && c.ref.occurred == c.debt.time) = false ∧
+      c.establishedThrough.before known = false ∧ c.debt.through.before cut = false)
+    (proofs : accepted.before c.ref.occurred = false ∧ known.before accepted = false ∧
+      known.before c.ref.occurred = false) :
+    c.atTime cut known = .ok (if cut.before c.ref.occurred then
+      ⟨.original,[⟨c.ref.predecessor,.unlimited⟩],none⟩ else
+      ⟨.passed,[⟨heir,.estate value⟩],some c.ref.occurred⟩) := by
+  obtain ⟨debt,contract,old,creditor⟩ := scope
+  obtain ⟨oc,hc,ho⟩ := different
+  obtain ⟨opening,clock,eventTime,inclusive,complete,ledger⟩ := dates
+  obtain ⟨sequence,acceptedProof,deathProof⟩ := proofs
+  have self : c.ref.occurred.before c.ref.occurred = false := by simp [Moment.before]
+  have no {a b : Party} (ne : a ≠ b) : (a == b) = false := by simpa using ne
+  cases stage : cut.before c.ref.occurred <;>
+    simp [Case.atTime,Case.byEvent,Ref.before,ground,ordinary,proved,occurred,Evidence.atTime,
+      ← debt,← contract,← old,← creditor,no oc,no hc,no ho,no (Ne.symm hc),no (Ne.symm ho),ho,hc,
+      opening,clock,eventTime,inclusive,complete,ledger,sequence,acceptedProof,deathProof,self,stage,
+      bind,Except.bind,pure,Except.pure,Option.elim,List.forIn,List.forIn.loop,List.eraseDups,List.eraseDups.loop,List.contains,List.elem,List.isEmpty]
+
 /-- При общем правиле ст. 392.2 добавление или удаление любых заявлений
 кредитора сохраняет весь результат, включая дату и состав должников. -/
 theorem Case.ordinaryIgnoresAssents [DecidableEq Key] [DecidableEq Party] (c : Case Key Party Item)

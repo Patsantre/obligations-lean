@@ -246,7 +246,7 @@ structure Position where
   againstAdditional : Nat
   deriving DecidableEq
 
-private def Case.direct [DecidableEq Key] [DecidableEq Party] (c : Case Key Party)
+def Case.direct [DecidableEq Key] [DecidableEq Party] (c : Case Key Party)
     (xs : List (Payment Key Party)) (cut asOf : Moment) : Except (Issue Key) Nat := do
   let mut pools : List (Key × Nat) := []
   for a in c.access do
@@ -258,6 +258,18 @@ private def Case.direct [DecidableEq Key] [DecidableEq Party] (c : Case Key Part
     let old := (pools.lookup a.pool).getD 0
     pools := (a.pool,max old n) :: pools.filter (·.1 != a.pool)
   return pools.foldl (fun n p => n+p.2) 0
+
+/-- Объём просроченного долга, охваченный отказом или отсутствием ответа
+в установленный срок, с учётом пересечения нескольких требований. -/
+def Case.demandedPortion [DecidableEq Key] [DecidableEq Party] (c : Case Key Party)
+    (xs : List (Payment Key Party)) (due : Portion) (cut asOf : Moment) : Except (Issue Key) Nat := do
+  let l := c.ledger
+  let r := l.ref
+  let calls ← unique Demand.id (c.calls.filter (fun x => x.ref == r && !cut.before x.served))
+  let mut parts := []
+  for call in calls do
+    parts := (← call.openParts (l.outstanding xs call.served) c.answers cut asOf) ++ parts
+  return due.covered parts
 
 def Case.position [DecidableEq Key] [DecidableEq Party] (c : Case Key Party) (cut asOf : Moment) :
     Except (Issue Key) Position := do
@@ -275,11 +287,7 @@ def Case.position [DecidableEq Key] [DecidableEq Party] (c : Case Key Party) (cu
   if let .replaces finding := c.procedure then
     let amount ← finding.atTime cut asOf
     return ⟨primary,min amount primary,0,min amount primary⟩
-  let calls ← unique Demand.id (c.calls.filter (fun x => x.ref == r && !cut.before x.served))
-  let mut parts := []
-  for call in calls do
-    parts := (← call.openParts (l.outstanding xs call.served) c.answers cut asOf) ++ parts
-  let opened := min primary (due.covered parts)
+  let opened := min primary (← c.demandedPortion xs due cut asOf)
   if opened == 0 then return closed
   let direct := min opened (← c.direct xs cut asOf)
   let available := opened-direct

@@ -122,6 +122,36 @@ example :
     snapshot bank 8 = .ok (old,9900,0,0,0) ∧ snapshot free 8 = .ok (old,10000,0,0,100) := by
   exact ⟨rfl,rfl⟩
 
+/-- Весь платёж адресован уступленной части. Пересылка держателю ограничена
+её номиналом; остаток первоначального кредитора в обоих случаях сохраняется. -/
+private def partialFormerAt (ns : List (Notice String String)) (onward : List R) (cut : Moment) :=
+  let f := {lease with
+    scope := {lease.scope with principal := .amount 6000},notices := ns,
+    payments := ⟨lease.claim.id,"часть",t 8 15,.payAllocated ⟨tenant,old,rub,7000,false⟩ 0⟩ :: onward}
+  (f.atTime cut).map fun s => (s.remaining,s.retained,s.holderBalance,s.receivedBy assignee)
+
+private def partialFormer (ns : List (Notice String String)) (day : Nat) :=
+  partialFormerAt ns [forward "перевод" "часть" 9 10 6000] (t day 18)
+
+theorem partial_former_then_forward :
+    partialFormer [] 8 = .ok (4000,4000,0,0) ∧ partialFormer [msg] 8 = .ok (10000,4000,6000,0) ∧
+    partialFormer [] 9 = .ok (4000,4000,0,6000) ∧ partialFormer [msg] 9 = .ok (4000,4000,0,6000) ∧
+    partialFormer [{msg with delivery := .unproved}] 8 = .error .noticeEvidence := by
+  repeat' first | apply And.intro | rfl
+
+private def instalmentForwards :=
+  [forward "первый перевод" "часть" 9 10 2000,forward "второй перевод" "часть" 9 11 1000,
+   forward "третий перевод" "часть" 9 12 3000]
+
+theorem partial_remittances :
+    partialFormerAt [] instalmentForwards (t 9 11) = .ok (4000,4000,0,3000) ∧
+    partialFormerAt [msg] instalmentForwards (t 9 11) = .ok (7000,4000,3000,3000) ∧
+    partialFormerAt [] instalmentForwards (t 9 12) = .ok (4000,4000,0,6000) ∧
+    partialFormerAt [msg] instalmentForwards (t 9 12) = .ok (4000,4000,0,6000) ∧
+    partialFormerAt [] (instalmentForwards ++ [forward "сверх партии" "часть" 10 10 1]) (t 10 11) =
+      .error .unsupportedRemittance := by
+  repeat' first | apply And.intro | rfl
+
 private def cost (id : String) (day hour : Nat) (what : CostEvent String String) := Entry.mk "У" id (t day hour) what
 private def charges : Costs String String := {
   currency := "RUB",debtorIsIndividual := true

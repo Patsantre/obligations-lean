@@ -73,15 +73,19 @@ def Award.book (a : Award Party) (ledger : Ledger) (day paid : Nat) (designation
   return ⟨⟨ledger.credited.first + entry.shares.first, ledger.credited.second + entry.shares.second⟩,
     ledger.unapplied + entry.unapplied⟩
 
+def Award.postTransfer [DecidableEq Bank] (a : Award Party) (asOf : Nat)
+    (state : Nat × Ledger) (t : Transfer Bank Place) : Except Issue (Nat × Ledger) := do
+  let (lastDay, l) := state
+  match t.wire.performanceDay with
+  | none => return (lastDay, l)
+  | some day =>
+    if asOf < day then return (lastDay, l)
+    if day < lastDay then throw .paymentsOutOfOrder
+    return (day, ← a.book l day t.amount t.designation)
+
 def Award.ledgerThrough [DecidableEq Bank] (a : Award Party)
     (transfers : List (Transfer Bank Place)) (asOf : Nat) : Except Issue Ledger := do
-  let (_, ledger) ← transfers.foldlM (init := (0, Ledger.mk ⟨0, 0⟩ 0)) fun (lastDay, l) t => do
-    match t.wire.performanceDay with
-    | none => return (lastDay, l)
-    | some day =>
-      if asOf < day then return (lastDay, l)
-      if day < lastDay then throw .paymentsOutOfOrder
-      return (day, ← a.book l day t.amount t.designation)
+  let (_, ledger) ← transfers.foldlM (init := (0, Ledger.mk ⟨0, 0⟩ 0)) (a.postTransfer asOf)
   return ledger
 
 /-- Требование именно содержания в копейках. Остаток издержек доступен

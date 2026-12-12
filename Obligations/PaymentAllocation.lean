@@ -150,6 +150,27 @@ theorem proportionalShareForced {before share : Amounts} {paid : Nat}
       _ = paid * before.first := by rw [used]
   rw [← scaled, Nat.mul_div_cancel _ openDebt]
 
+/-- Для одного платежа любая из пяти очередностей допускает не более
+одной пары целых сумм. В том числе при пустых остатках. -/
+theorem Order.shares_unique (order : Order) (b : Amounts) (paid : Nat) (x y : Amounts)
+    (hx : order.Allows b paid x) (hy : order.Allows b paid y) : x = y := by
+  have sameFirst : x.first = y.first := by
+    cases order with
+    | proportional =>
+      by_cases h : 0 < b.total
+      · exact (proportionalShareForced h hx).trans (proportionalShareForced h hy).symm
+      · have cx := hx.1
+        have cy := hy.1
+        simp only [Amounts.total] at h
+        omega
+    | only side | firstThen side =>
+      cases side <;> simp only [Order.Allows, Amounts.total] at hx hy <;> omega
+  have xt := hx.2.2.1
+  have yt := hy.2.2.1
+  cases x
+  cases y
+  simp_all [Amounts.total] <;> omega
+
 structure Posted {s : Sales Id Party Item} (p : Position s) (day : Nat)
     (direction : Direction Side) (paid : Nat) where
   shares : Amounts
@@ -223,6 +244,75 @@ def Order.allocate (order : Order) (b : Amounts) (paid : Nat) :
         exact .ok ⟨⟨x, y⟩, valid⟩
       else exact .error .fractionalUnit
 
+/-- Исполняемый расчёт находит каждое распределение, удовлетворяющее
+независимым условиям очередности. Дробные доли не округляются молча. -/
+theorem Order.allocate_complete (order : Order) (b : Amounts) (paid : Nat) (x : Amounts)
+    (allowed : order.Allows b paid x) :
+    order.allocate b paid = .ok ⟨x, allowed⟩ := by
+  have capA := allowed.1
+  have capB := allowed.2.1
+  have used := allowed.2.2.1
+  have within : ¬ b.total < paid := by simp only [Amounts.total] at *; omega
+  have unique (v : {y // order.Allows b paid y}) :
+      (Except.ok v : Except Unresolved _) = .ok ⟨x, allowed⟩ :=
+    congrArg Except.ok (Subtype.eq (order.shares_unique b paid v.val x v.property allowed))
+  cases order with
+  | only side =>
+    cases side
+    · have cap : paid ≤ b.first := by have := allowed.2.2.2; simp_all [Amounts.total]
+      simp only [Order.allocate, dif_neg within, dif_pos cap]
+      apply unique
+    · have cap : paid ≤ b.second := by have := allowed.2.2.2; simp_all [Amounts.total]
+      simp only [Order.allocate, dif_neg within, dif_pos cap]
+      apply unique
+  | firstThen side =>
+    cases side <;> simp only [Order.allocate, dif_neg within] <;> apply unique
+  | proportional =>
+    have first : x.first = paid * b.first / b.total := by
+      by_cases pos : 0 < b.total
+      · exact proportionalShareForced pos allowed
+      · have zero : b.total = 0 := by omega
+        have a : b.first = 0 := by simp [Amounts.total] at zero; omega
+        simp_all
+    have second : paid - x.first = x.second := by simp only [Amounts.total] at used; omega
+    have valid : let f := paid * b.first / b.total
+                 f ≤ b.first ∧ paid - f ≤ b.second ∧ f + (paid - f) = paid ∧
+                   f * b.second = (paid - f) * b.first := by
+      dsimp only
+      rw [← first, second]
+      exact allowed
+    simp only [Order.allocate, dif_neg within, dif_pos valid]
+    apply unique
+
+/-- При достаточном остатке и целых пропорциональных долях расчёт
+возвращает допустимую проводку, в том числе при нулевом платеже. -/
+theorem proportionalAllocation_exists (b : Amounts) (paid : Nat) (within : paid ≤ b.total)
+    (wholeA : b.total ∣ paid * b.first) (wholeB : b.total ∣ paid * b.second) :
+    ∃ v, Order.proportional.allocate b paid = .ok v := by
+  by_cases pos : 0 < b.total
+  · let x := paid * b.first / b.total
+    let y := paid * b.second / b.total
+    have sx : x * b.total = paid * b.first := Nat.div_mul_cancel wholeA
+    have sy : y * b.total = paid * b.second := Nat.div_mul_cancel wholeB
+    have cap {share debt : Nat} (scaled : share * b.total = paid * debt) : share ≤ debt := by
+      apply Nat.le_of_mul_le_mul_left (c := b.total) _ pos
+      rw [Nat.mul_comm b.total share, scaled]
+      exact Nat.mul_le_mul_right _ within
+    have sum : x + y = paid := by
+      apply Nat.mul_right_cancel pos
+      rw [Nat.add_mul, sx, sy, ← Nat.mul_add]
+      rfl
+    have ratio : x * b.second = y * b.first := by
+      change x * (b.first + b.second) = paid * b.first at sx
+      rw [Nat.mul_add, ← sum, Nat.add_mul] at sx
+      omega
+    have allowed : Order.proportional.Allows b paid ⟨x,y⟩ := ⟨cap sx, cap sy, sum, ratio⟩
+    exact ⟨_, Order.proportional.allocate_complete b paid _ allowed⟩
+  · have unpaid : paid = 0 := by omega
+    subst paid
+    have allowed : Order.proportional.Allows b 0 ⟨0,0⟩ := by simp [Order.Allows, Amounts.total]
+    exact ⟨_, Order.proportional.allocate_complete b 0 _ allowed⟩
+
 /-- Часть поступления сверх суммы, которую можно зачислить по выбранной
 очерёдности, остаётся отдельно. Одна копейка не может попасть в оба периода. -/
 structure Distribution (before : Amounts) (paid : Nat) where
@@ -251,12 +341,12 @@ def Order.credit (order : Order) (b : Amounts) (paid : Nat) :
 на дату платежа. При своевременном назначении действует воля должника.
 Пункт 41 Пленума № 54 даёт правило для случая, когда сроки различаются.
 Если истекли оба, автоматический расчёт без назначения здесь заканчивается. -/
-def PairTiming.credit (times : PairTiming) (firstSecurity secondSecurity : Security)
-    (expired : Side → Bool) (day : Nat) (direction : Direction Side) (b : Amounts) (paid : Nat) :
-    Except Unresolved (Distribution b paid) := do
+def PairTiming.creditOrder (times : PairTiming) (firstSecurity secondSecurity : Security)
+    (expired : Side → Bool) (day : Nat) (direction : Direction Side) :
+    Except Unresolved Order := do
   if let .withoutDeadlines a c := times then
     if day < a ∨ day < c then throw .claimNotYetArisen
-  let order ← match direction with
+  match direction with
     | .atPayment side | .promptlyAfter side => pure (Order.only side)
     | .late | .absent =>
       match expired .first, expired .second with
@@ -264,6 +354,11 @@ def PairTiming.credit (times : PairTiming) (firstSecurity secondSecurity : Secur
       | false, true => pure (.only .first)
       | true, true => throw .bothTimeBarredWithoutDesignation
       | false, false => pure (times.defaultOrder firstSecurity secondSecurity day)
+
+def PairTiming.credit (times : PairTiming) (firstSecurity secondSecurity : Security)
+    (expired : Side → Bool) (day : Nat) (direction : Direction Side) (b : Amounts) (paid : Nat) :
+    Except Unresolved (Distribution b paid) := do
+  let order ← times.creditOrder firstSecurity secondSecurity expired day direction
   order.credit b paid
 
 def Position.post {s : Sales Id Party Item} (p : Position s) (day : Nat)

@@ -48,7 +48,7 @@ def Findings.review (f : Findings) (origin : Origin) : Review :=
 
 inductive ReviewIssue where
   | ground404NotEstablished | amountExceedsAccrual | classifyIncreasedPenalty
-  | decisionRequired | unsupportedReduction | invalidAward
+  | decisionRequired | unsupportedReduction | invalidAward | minimumUnitUnresolved
   deriving DecidableEq
 
 structure Contribution404 where
@@ -63,8 +63,18 @@ structure Decision where
   awarded : Nat
   deriving DecidableEq
 
+def Decision.orderedAmounts (d : Decision) : Bool :=
+  decide (d.awarded ≤ d.after404 ∧ d.after404 ≤ d.accrued)
+
+/-- Сарбаш не рассматривает невозможность строгого уменьшения одной копейки
+при положительном присуждении. Сохранение минимальной суммы — реконструкция. -/
+inductive MinimumUnitReading where
+  | bookGap | keepMinimum
+  deriving DecidableEq
+
 def decideAmount (a : Accrued) (contribution : Option Contribution404) (f : Findings)
-    (award333 : Option Nat) (applicableLegalFloor := 0) : Except ReviewIssue Decision := do
+    (award333 : Option Nat) (applicableLegalFloor := 0)
+    (minimumUnit := MinimumUnitReading.bookGap) : Except ReviewIssue Decision := do
   let adjusted ← match contribution with
     | none => pure a.amount
     | some c =>
@@ -80,11 +90,25 @@ def decideAmount (a : Accrued) (contribution : Option Contribution404) (f : Find
     if award333.any (· != adjusted) then throw .unsupportedReduction
     return ⟨a.amount, adjusted, adjusted⟩
   | .mayReduce =>
+    if adjusted = 1 ∧ applicableLegalFloor = 0 then
+      if award333.any (· != 1) then throw .invalidAward
+      match minimumUnit with
+      | .bookGap => throw .minimumUnitUnresolved
+      | .keepMinimum =>
+        if award333.isNone then throw .decisionRequired
+        return ⟨a.amount, adjusted, 1⟩
     let some awarded := award333 | throw .decisionRequired
     if awarded = 0 ∨ adjusted < awarded ∨ awarded < min adjusted applicableLegalFloor
       then throw .invalidAward
     if awarded = adjusted && applicableLegalFloor < adjusted then throw .invalidAward
     return ⟨a.amount, adjusted, awarded⟩
+
+theorem minimumUnit_classification (origin : Origin) (f : Findings) (grounds : f.review origin = .mayReduce) :
+    (¬ ∃ n : Nat, 0 < n ∧ n < 1) ∧
+    decideAmount ⟨origin, 1⟩ none f (some 1) = .error .minimumUnitUnresolved ∧
+    decideAmount ⟨origin, 1⟩ none f (some 1) 0 .keepMinimum = .ok ⟨1, 1, 1⟩ := by
+  refine ⟨by omega, ?_, ?_⟩ <;>
+    simp [decideAmount, grounds, Bind.bind, Except.bind, pure, Except.pure] <;> rfl
 
 inductive DamagesRule where
   | offset | exclusive | cumulative | choosePenalty | chooseLoss

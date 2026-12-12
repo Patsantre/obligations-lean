@@ -152,4 +152,45 @@ theorem judicialReductionIncreasesUncoveredLoss :
       reduced.map (fun d => d.compensation .offset 100) = .ok ⟨20, 80⟩ := by
   exact ⟨rfl, rfl⟩
 
+private def filedDecision (d : Penalty.Decision) :=
+  {afterPayment 0 with penalty := some {recordedFine .offset with decision := d}}
+
+theorem increasingFiledAmountsRejected :
+    awardAmounts (filedDecision ⟨30,40,40⟩) = .error .penaltyEvidence ∧
+    balances (filedDecision ⟨30,40,40⟩) fine .offset = .error .penaltyEvidence ∧
+    awardAmounts (filedDecision ⟨40,30,40⟩) = .error .penaltyEvidence ∧
+    balances (filedDecision ⟨40,30,40⟩) fine .offset = .error .penaltyEvidence ∧
+    awardAmounts (filedDecision ⟨50,45,40⟩) = .ok (40,60) ∧
+    balances (filedDecision ⟨50,45,40⟩) fine .offset = .error .penaltyEvidence :=
+  ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩
+
+theorem filedAward_period_error [DecidableEq K] [DecidableEq P]
+    (file : File K P) (record : PenaltyAward K P) (b : Option (Breach K P))
+    (cut asOf : Moment) (pay : K → Nat → A) (issue : Issue K)
+    (filed : file.penalty = some record) (scope : record.ref = file.ref)
+    (currency : record.currency = file.market.currency)
+    (active : file.actionable b cut asOf (forPeriodPenalty := file.ref.occurred.day < record.accruedThrough.day) = .ok true)
+    (bad : record.checkPeriod cut asOf = .error issue) :
+    file.award b cut asOf pay = .error issue := by
+  simp [File.award,filed,Option.any,active,scope,currency,bad,bind,Except.bind,pure,Except.pure]
+
+/-- Нарушение произошло вторым событием дня. Меняется только момент,
+по который уже рассчитана неустойка за это нарушение. -/
+private def intraday (throughTime known cut asOf : Moment) :=
+  let event := {ref with occurred := ⟨1,1⟩}
+  let filed := {recordedFine .offset with ref := event, accruedThrough := throughTime, known}
+  let f := {fileWith [] with ref := event, penalty := some filed}
+  let a := {fine with ref := event, throughDay := 1}
+  let b := ofIncident event.contract event.episode a.incident event.occurred
+  ((f.award b cut asOf Prod.mk).map (fun r => (r.penalty,r.damages)),
+    assess f b a none ⟨asOf,[]⟩ cut asOf)
+
+theorem intradayFiledPeriod :
+    intraday ⟨1,0⟩ ⟨1,2⟩ ⟨1,2⟩ ⟨1,2⟩ = (.error .chronology,.error .chronology) ∧
+    intraday ⟨1,2⟩ ⟨1,1⟩ ⟨1,2⟩ ⟨1,2⟩ = (.error .chronology,.error .chronology) ∧
+    intraday ⟨1,2⟩ ⟨1,3⟩ ⟨1,1⟩ ⟨1,3⟩ = (.error .penaltyEvidence,.error .penaltyEvidence) ∧
+    intraday ⟨1,1⟩ ⟨1,3⟩ ⟨1,2⟩ ⟨1,2⟩ = (.error .penaltyEvidence,.error .penaltyEvidence) ∧
+    intraday ⟨1,1⟩ ⟨1,3⟩ ⟨1,1⟩ ⟨1,3⟩ = (.ok (40,0),both 40 0) := ⟨rfl,rfl,rfl,rfl,rfl⟩
+example : intraday ⟨1,1⟩ ⟨1,2⟩ ⟨1,2⟩ ⟨1,2⟩ = (.ok (40,0),both 40 0) := rfl
+
 end Audit.PenaltyDamages

@@ -38,6 +38,12 @@ private def balances (c := price) (d := mainDebt) (source := basis) (statement :
   if r.retained+r.holderRemaining != full then throw Issue.scope
   return some (r.retained,r.holderRemaining,counter,r.applied)
 
+-- Одинаковые документы, срок встречного требования после уведомления.
+example :
+    (assess price (book mainDebt) basis n).map (Option.map AssignedSetoff.Result.applied) = .ok (some 0) ∧
+    (assess price (book mainDebt) basis n .plenum54).map (Option.map AssignedSetoff.Result.applied) =
+      .ok (some 60000) := by exact ⟨rfl,rfl⟩
+
 private def shortDebt := debt 60000 3 8
 private def payable := {n with active := active shortDebt}
 private def longDebt := debt 90000 3 12
@@ -63,7 +69,7 @@ example :
     balances (d := laterDebt) (statement := lateNotice) = .ok (some (45000,15000,0,60000)) ∧
     balances (d := laterDebt) (source := {basis with arisen := t 10}) (statement := demand) =
       .ok (some (45000,15000,0,60000)) ∧
-    balances (c := disputed) = balances ∧
+    balances (c := disputed) = .ok (some (45000,15000,0,60000)) ∧
     balances (c := disputed) (reading := .sarbash2016) = .error (.notice .delivery) ∧
     balances (statement := {n with prohibitions := [.contract "условие" (.decided true (t 1))]}) =
       .ok (some (45000,75000,60000,0)) ∧

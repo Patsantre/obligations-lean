@@ -164,43 +164,150 @@ def Pact.validate [DecidableEq Key] [DecidableEq Party] (p : Pact Key Party) (b 
       throw (.conflictingEntry (leg.entry.getD p.id))
     let _ ← d.range leg.extent
 
-private def insertEnd [DecidableEq Key] [DecidableEq Party] (c : Delay.Case Key Party)
-    (id : Key) (when : Moment) (part : Portion) (reason : Delay.EndReason) (yes : Option Bool) (asOf : Moment) :
-    Except (Issue Key) (Delay.Case Key Party) := do
+/-- Все записи, по которым на дату оценки уже получен ответ, сохраняются
+при чтении последующих документов этой книги. -/
+def HistoryFrom (source : Delay.Case Key Party) (asOf : Moment) :=
+  {c : Delay.Case Key Party // (∀ e ∈ source.ends, (e.established.atTime asOf).isSome → e ∈ c.ends) ∧
+    c = {source with ends := c.ends}}
+
+private def HistoryFrom.withEnds {source : Delay.Case Key Party} {asOf : Moment}
+    (state : HistoryFrom source asOf) (ends : List (Delay.EndOfPerformance Key Party))
+    (keep : ∀ e ∈ state.val.ends, (e.established.atTime asOf).isSome → e ∈ ends) :
+    HistoryFrom source asOf :=
+  ⟨{state.val with ends},fun e mem known => keep e (state.property.1 e mem known) known,
+    congrArg (fun c : Delay.Case Key Party => {c with ends}) state.property.2⟩
+
+private def insertEnd [DecidableEq Key] [DecidableEq Party] {prior : Delay.Case Key Party} {asOf : Moment}
+    (state : HistoryFrom prior asOf)
+    (id : Key) (when : Moment) (part : Portion) (reason : Delay.EndReason) (yes : Option Bool) :
+    Except (Issue Key) (HistoryFrom prior asOf) := do
+  let c := state.val
   let e := Delay.EndOfPerformance.mk c.schedule.ref id when part reason (finding yes asOf)
   if let some old := c.ends.find? (fun x => x.ref == e.ref && x.id == id) then
+    if c.ends.any (fun x => x.ref == e.ref && x.id == id && x != old) then throw (.conflictingEntry id)
     if old.when != when || old.part != part || old.reason != reason then throw (.conflictingEntry id)
-    if let some previous := old.established.atTime asOf then
+    if h : (old.established.atTime asOf).isSome then
+      let previous := (old.established.atTime asOf).get h
       if yes.any (· != previous) then throw (.conflictingEntry id)
-      return c
-    if yes.isNone then return c
-    return {c with ends := e :: c.ends.filter (fun x => x.ref != e.ref || x.id != id)}
-  if yes == some false then return c
+      return state
+    else
+      if yes.isNone then return state
+      return state.withEnds (e :: c.ends.filter (· != old)) (by
+        intro x mem known
+        have different : x ≠ old := by intro eq; exact h (eq ▸ known)
+        exact List.mem_cons_of_mem _ (List.mem_filter.mpr ⟨mem,by simp [different]⟩))
+  if yes == some false then return state
   if when.before c.schedule.opens then throw .chronology
-  return {c with ends := e :: c.ends}
+  return state.withEnds (e :: c.ends) (fun _ mem _ => List.mem_cons_of_mem _ mem)
 
-/-- Результат содержит тот же график, прежнюю историю платежей и интервалы
-просрочки. Новые записи указывают только на затронутую обязанность. -/
-def Book.history [DecidableEq Key] [DecidableEq Party] (b : Book Key Party) (k : Target Key Party)
-    (cut asOf : Moment) : Except (Issue Key) (Delay.Case Key Party) := do
-  let d ← b.findDuty k
-  let mut c := d.case
-  if asOf.before cut then throw .chronology
-  if c.schedule.completeThrough.before cut then throw .incomplete
-  let rows := b.records.filter (fun x => x.target == k && !cut.before x.when)
-  for x in rows.eraseDups do
-    if rows.any (fun y => y.id == x.id && x != y) then throw (.conflictingEntry x.id)
-    let part ← d.range x.extent
-    let applies := x.ground.applies k asOf
-    let isPerf := x.ground matches .performance ..
-    let reason := if isPerf then Delay.EndReason.performance else .otherDischarge
-    -- Банковская запись должна иметь один источник. При использовании платежа
-    -- из графика расписка о нём служит подтверждением уже проведённой суммы.
-    let happened := x.happened.atTime asOf
-    if isPerf && happened != some false && c.schedule.paid.any (fun row => row.when == x.when && row.amount > 0) then
-      throw (.conflictingEntry x.id)
-    c ← insertEnd c x.id x.when part reason (Delay.together [applies,happened]) asOf
-    if !isPerf then continue
+/-- Установленное прекращение с указанными реквизитами имеется в истории.
+Дата получения доказательства может быть более ранней, чем дата оценки. -/
+def HasConfirmedEnd (c : Delay.Case Key Party) (asOf : Moment) (ref : Damages.Ref Key Party)
+    (id : Key) (when : Moment) (part : Portion) (reason : Delay.EndReason) : Prop :=
+  ∃ e ∈ c.ends, e.ref = ref ∧ e.id = id ∧ e.when = when ∧ e.part = part ∧
+    e.reason = reason ∧ e.established.atTime asOf = some true
+
+private theorem found_entry (p : α → Bool) (xs : List α) (x : α) (found : xs.find? p = some x) :
+    x ∈ xs ∧ p x = true := by
+  induction xs with
+  | nil => cases found
+  | cons y ys ih =>
+    cases h : p y <;> simp [List.find?_cons,h] at found
+    · obtain ⟨mem,yes⟩ := ih found
+      exact ⟨List.mem_cons_of_mem _ mem,yes⟩
+    · subst x
+      exact ⟨.head _,h⟩
+
+private theorem insertEnd_confirmed [DecidableEq Key] [DecidableEq Party]
+    {prior : Delay.Case Key Party} {asOf : Moment} (s out : HistoryFrom prior asOf)
+    (id : Key) (when : Moment) (part : Portion) (reason : Delay.EndReason)
+    (run : insertEnd s id when part reason (some true) = .ok out) :
+    HasConfirmedEnd out.val asOf s.val.schedule.ref id when part reason := by
+  let e := Delay.EndOfPerformance.mk s.val.schedule.ref id when part reason (finding (some true) asOf)
+  have fresh (ends : List (Delay.EndOfPerformance Key Party)) (h : out.val.ends = e :: ends) :
+      HasConfirmedEnd out.val asOf s.val.schedule.ref id when part reason := by
+    refine ⟨e,h ▸ List.Mem.head _,rfl,rfl,rfl,rfl,rfl,?_⟩
+    simp [e,finding,Option.elim,Evidence.atTime,Moment.before]
+  let key := fun (x : Delay.EndOfPerformance Key Party) => x.ref == s.val.schedule.ref && x.id == id
+  cases lookup : s.val.ends.find? key with
+  | none =>
+    cases early : when.before s.val.schedule.opens <;>
+      simp [insertEnd,← show key = _ from rfl,lookup,early,pure,Except.pure,bind,Except.bind,
+        throw,MonadExceptOf.throw] at run
+    subst out
+    exact fresh _ rfl
+  | some old =>
+    obtain ⟨mem,hit⟩ := found_entry key _ _ lookup
+    simp [key] at hit
+    dsimp [key] at lookup
+    cases conflict : s.val.ends.any (fun x => x.ref == s.val.schedule.ref && x.id == id && x != old) <;>
+      cases shape : (old.when != when || old.part != part || old.reason != reason) <;>
+      cases known : old.established.atTime asOf with
+      | none =>
+        simp [insertEnd, key,lookup,conflict,shape,known,pure,Except.pure,bind,Except.bind,
+          throw,MonadExceptOf.throw] at run
+        all_goals first | contradiction | subst out; exact fresh _ rfl
+      | some v =>
+        cases v <;> simp [insertEnd,key,lookup,conflict,shape,known,pure,Except.pure,bind,Except.bind,
+          Option.any,throw,MonadExceptOf.throw] at run
+        all_goals first | contradiction | {
+          subst out
+          simp at shape
+          exact ⟨old,mem,hit.1,hit.2,shape.1.1,shape.1.2,shape.2,known⟩ }
+
+private def HistoryFrom.start (c : Delay.Case Key Party) (asOf : Moment) : HistoryFrom c asOf :=
+  ⟨c,fun _ mem _ => mem,rfl⟩
+
+private def HistoryFrom.compose {source : Delay.Case Key Party} {asOf : Moment}
+    (first : HistoryFrom source asOf) (next : HistoryFrom first.val asOf) : HistoryFrom source asOf :=
+  ⟨next.val,fun e mem known => next.property.1 e (first.property.1 e mem known) known,
+    next.property.2.trans (congrArg (fun c : Delay.Case Key Party => {c with ends := next.val.ends}) first.property.2)⟩
+
+private theorem HasConfirmedEnd.persist {c : Delay.Case Key Party} {asOf ref id when part reason}
+    (fact : HasConfirmedEnd c asOf ref id when part reason) (next : HistoryFrom c asOf) :
+    HasConfirmedEnd next.val asOf ref id when part reason := by
+  obtain ⟨e,mem,identity,code,date,scope,cause,yes⟩ := fact
+  exact ⟨e,next.property.1 e mem (by simp [yes]),identity,code,date,scope,cause,yes⟩
+
+def Record.confirmedIn [DecidableEq Party] (x : Record Key Party) (d : Duty Key Party)
+    (k : Target Key Party) (asOf : Moment) (c : Delay.Case Key Party) : Prop :=
+  ∃ part, d.range x.extent = .ok part ∧ (
+    Delay.together [x.ground.applies k asOf,x.happened.atTime asOf] = some true →
+    HasConfirmedEnd c asOf d.case.schedule.ref x.id x.when part
+      (if x.ground matches .performance .. then .performance else .otherDischarge))
+
+private theorem Record.confirmedIn_persist [DecidableEq Party] {x : Record Key Party} {d k asOf c}
+    (fact : x.confirmedIn d k asOf c) (next : HistoryFrom c asOf) : x.confirmedIn d k asOf next.val := by
+  obtain ⟨part,range,applied⟩ := fact
+  exact ⟨part,range,fun yes => (applied yes).persist next⟩
+
+private def Duty.readRow [DecidableEq Key] [DecidableEq Party] (d : Duty Key Party)
+    (b : Book Key Party) (k : Target Key Party) (asOf : Moment) (rows : List (Record Key Party))
+    (x : Record Key Party) (source : Delay.Case Key Party) (same : source.schedule.ref = d.case.schedule.ref) :
+    Except (Issue Key) {out : HistoryFrom source asOf // x.confirmedIn d k asOf out.val} := do
+  if rows.any (fun y => y.id == x.id && x != y) then throw (.conflictingEntry x.id)
+  let part ← match h : d.range x.extent with
+    | .error e => throw e
+    | .ok p => pure (⟨p,h⟩ : {q // d.range x.extent = .ok q})
+  have rangeRead := part.property
+  let part := part.val
+  let applies := x.ground.applies k asOf
+  let isPerf := x.ground matches .performance ..
+  let reason := if isPerf then Delay.EndReason.performance else .otherDischarge
+  let happened := x.happened.atTime asOf
+  -- Платёж из графика и подтверждающая его расписка учитываются один раз.
+  if isPerf && happened != some false && source.schedule.paid.any (fun row => row.when == x.when && row.amount > 0) then
+    throw (.conflictingEntry x.id)
+  let start := HistoryFrom.start source asOf
+  let first ← match h : insertEnd start x.id x.when part reason (Delay.together [applies,happened]) with
+    | .error e => throw e
+    | .ok s => pure (⟨s,fun yes => by
+        rw [yes] at h
+        exact same ▸ insertEnd_confirmed start s x.id x.when part reason h⟩ :
+        {s : HistoryFrom source asOf // Delay.together [applies,happened] = some true →
+          HasConfirmedEnd s.val asOf d.case.schedule.ref x.id x.when part reason})
+  let mut c := HistoryFrom.start first.val.val asOf
+  if isPerf then
     let proofs := b.proofs.filter (fun p => p.target == k && !asOf.before p.issued)
     for p in proofs.eraseDups do
       if p.operation != x.id then continue
@@ -215,7 +322,39 @@ def Book.history [DecidableEq Key] [DecidableEq Party] (b : Book Key Party) (k :
       if acknowledges then
         if let .performance _ accepted := x.ground then
           if accepted.atTime asOf == some false then throw (.conflictingEntry p.id)
-      c ← insertEnd c p.id x.when p.part reason (if acknowledges then some true else applies) asOf
+      c ← insertEnd c p.id x.when p.part reason (if acknowledges then some true else applies)
+  return ⟨first.val.compose c,part,rangeRead,fun yes => (first.property yes).persist c⟩
+
+private def Duty.readRows [DecidableEq Key] [DecidableEq Party] (d : Duty Key Party)
+    (b : Book Key Party) (k : Target Key Party) (asOf : Moment) (rows selected : List (Record Key Party)) :
+    (todo : List (Record Key Party)) → (s : HistoryFrom d.case asOf) →
+    (∀ x ∈ selected, x ∈ todo ∨ x.confirmedIn d k asOf s.val) →
+    Except (Issue Key) {out : HistoryFrom d.case asOf // ∀ x ∈ selected, x.confirmedIn d k asOf out.val}
+  | [],s,all => .ok ⟨s,fun x mem => by simpa using all x mem⟩
+  | x :: xs,s,all => do
+    have same := congrArg (fun c : Delay.Case Key Party => c.schedule.ref) s.property.2
+    let item ← d.readRow b k asOf rows x s.val same
+    d.readRows b k asOf rows selected xs (s.compose item.val) (by
+      intro y mem
+      rcases all y mem with unprocessed | recorded
+      · rcases List.mem_cons.mp unprocessed with rfl | rest
+        · exact .inr item.property
+        · exact .inl rest
+      · exact .inr (Record.confirmedIn_persist recorded item.val))
+
+/-- Результат содержит тот же график, прежнюю историю платежей и интервалы
+просрочки. Новые записи указывают только на затронутую обязанность. -/
+def Duty.readRecordedHistory [DecidableEq Key] [DecidableEq Party] (d : Duty Key Party)
+    (b : Book Key Party) (k : Target Key Party) (cut asOf : Moment) :
+    Except (Issue Key) {out : HistoryFrom {d.case with schedule := {d.case.schedule with completeThrough := cut}} asOf //
+      ∀ x ∈ (b.records.filter (fun row => row.target == k && !cut.before row.when)).eraseDups,
+        x.confirmedIn d k asOf out.val} := do
+  if asOf.before cut then throw .chronology
+  if d.case.schedule.completeThrough.before cut then throw .incomplete
+  let rows := b.records.filter (fun x => x.target == k && !cut.before x.when)
+  let selected := rows.eraseDups
+  let posted ← d.readRows b k asOf rows selected selected (HistoryFrom.start d.case asOf) (fun _ mem => .inl mem)
+  let mut c := HistoryFrom.start posted.val.val asOf
   let pacts := b.pacts.filter (fun p => !cut.before p.effective)
   for p in pacts.eraseDups do
     let legs := p.legs.eraseDups.filter (·.target == k)
@@ -225,8 +364,79 @@ def Book.history [DecidableEq Key] [DecidableEq Party] (b : Book Key Party) (k :
     if binding == some false then continue
     p.validate b
     for leg in legs do
-      c ← insertEnd c (leg.entry.getD p.id) p.effective (← d.range leg.extent) .otherDischarge binding asOf
-  return {c with schedule := {c.schedule with completeThrough := cut}}
+      c ← insertEnd c (leg.entry.getD p.id) p.effective (← d.range leg.extent) .otherDischarge binding
+  let history := posted.val.compose c
+  let out : HistoryFrom {d.case with schedule := {d.case.schedule with completeThrough := cut}} asOf :=
+    ⟨{history.val with schedule := {history.val.schedule with completeThrough := cut}},history.property.1,
+      congrArg (fun v : Delay.Case Key Party => {v with schedule := {v.schedule with completeThrough := cut}})
+        history.property.2⟩
+  return ⟨out,fun x mem => by
+    obtain ⟨part,range,applied⟩ := posted.property x mem
+    exact ⟨part,range,fun yes => (applied yes).persist c⟩⟩
+
+def Duty.readHistory [DecidableEq Key] [DecidableEq Party] (d : Duty Key Party) (b : Book Key Party)
+    (k : Target Key Party) (cut asOf : Moment) :=
+  (d.readRecordedHistory b k cut asOf).map Subtype.val
+
+def Book.history [DecidableEq Key] [DecidableEq Party] (b : Book Key Party) (k : Target Key Party)
+    (cut asOf : Moment) : Except (Issue Key) (Delay.Case Key Party) := do
+  let d ← b.findDuty k
+  (d.readHistory b k cut asOf).map Subtype.val
+
+theorem Book.history_preserves_facts [DecidableEq Key] [DecidableEq Party] (b : Book Key Party)
+    (k : Target Key Party) (d : Duty Key Party) (cut asOf : Moment) (out : Delay.Case Key Party)
+    (found : b.findDuty k = .ok d) (read : b.history k cut asOf = .ok out) :
+    (∀ e ∈ d.case.ends, (e.established.atTime asOf).isSome → e ∈ out.ends) ∧
+    out = {d.case with ends := out.ends,schedule := {d.case.schedule with completeThrough := cut}} := by
+  cases h : d.readHistory b k cut asOf with
+  | error err => simp [Book.history,found,h,bind,Except.bind,Except.map] at read
+  | ok c =>
+    simp [Book.history,found,h,bind,Except.bind,Except.map] at read
+    subst out
+    exact c.property
+
+private theorem survives_dedup [BEq α] [LawfulBEq α] (x : α) (xs : List α) (mem : x ∈ xs) :
+    x ∈ xs.eraseDups := by
+  have reverseMem (ys : List α) (h : x ∈ ys) : x ∈ ys.reverse := by
+    induction ys with
+    | nil => cases h
+    | cons y ys ih =>
+      rw [List.reverse_cons]
+      rcases List.mem_cons.mp h with rfl | tail
+      · exact List.mem_append_of_mem_right _ (.head _)
+      · exact List.mem_append_of_mem_left _ (ih tail)
+  have loop (rest acc : List α) (h : x ∈ rest ∨ x ∈ acc) : x ∈ List.eraseDups.loop rest acc := by
+    induction rest generalizing acc with
+    | nil => exact reverseMem acc (by simpa using h)
+    | cons y ys ih =>
+      cases seen : acc.elem y <;> simp only [List.eraseDups.loop,seen]
+      · apply ih
+        simp only [List.mem_cons] at *
+        rcases h with (hy | tail) | prior
+        · exact .inr (.inl hy)
+        · exact .inl tail
+        · exact .inr (.inr prior)
+      · apply ih
+        rcases h with front | back
+        · rcases List.mem_cons.mp front with rfl | tail
+          · exact .inr (List.mem_of_elem_eq_true seen)
+          · exact .inl tail
+        · exact .inr back
+  exact loop xs [] (.inl mem)
+
+/-- Каждая применимая и подтверждённая проводка до даты среза
+представлена в успешно прочитанной истории своего требования. -/
+theorem Book.history_records_confirmed [DecidableEq Key] [DecidableEq Party] (b : Book Key Party)
+    (k : Target Key Party) (d : Duty Key Party) (cut asOf : Moment) (out : Delay.Case Key Party)
+    (found : b.findDuty k = .ok d) (read : b.history k cut asOf = .ok out)
+    (x : Record Key Party) (mem : x ∈ b.records) (target : x.target = k) (reached : cut.before x.when = false) :
+    x.confirmedIn d k asOf out := by
+  cases h : d.readRecordedHistory b k cut asOf with
+  | error err => simp [Book.history,Duty.readHistory,found,h,bind,Except.bind,Except.map] at read
+  | ok certified =>
+    simp [Book.history,Duty.readHistory,found,h,bind,Except.bind,Except.map] at read
+    subst out
+    exact certified.property x (survives_dedup _ _ (List.mem_filter.mpr ⟨mem,by simp [target,reached]⟩))
 
 def Book.remaining [DecidableEq Key] [DecidableEq Party] (b : Book Key Party) (k : Target Key Party)
     (cut asOf : Moment) (extent := Extent.whole) := do

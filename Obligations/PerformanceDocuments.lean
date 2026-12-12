@@ -48,6 +48,15 @@ structure ProofAccount where
   /-- Из презюмируемой части, по которой представлены ещё не оценённые возражения. -/
   contested : Nat
   balanced : presumedExtinguished + unexcluded = recordedBalance
+  contestedWithin : contested ≤ presumedExtinguished
+
+/-- Неоспоренная презумпция, оспариваемая часть и остаток вне презумпции
+разбивают именно остаток, уже уменьшенный на проведённые исполнения. -/
+theorem ProofAccount.partition (a : ProofAccount) :
+    (a.presumedExtinguished - a.contested) + a.contested + a.unexcluded = a.recordedBalance := by
+  have := a.contestedWithin
+  have := a.balanced
+  omega
 
 private def inside (small big : Portion) := big.lo ≤ small.lo && small.hi ≤ big.hi && small.lo ≤ small.hi
 
@@ -61,14 +70,15 @@ private def countParts [DecidableEq Key] [DecidableEq Party] (c : Delay.Case Key
     (requested : Portion) (pieces disputed undisputed : List Portion) (cut asOf : Moment) :
     Except (Issue Key) ProofAccount := do
   let opening ← c.position requested cut asOf
-  let mut total := 0
+  let mut uncontested := 0
   let mut contested := 0
   for p in pieces do
     let n := (← c.position p cut asOf).outstanding
-    total := total+n
     if disputed.any (·.has p.lo) && !undisputed.any (·.has p.lo) then contested := contested+n
+    else uncontested := uncontested+n
+  let total := uncontested + contested
   if h : total ≤ opening.outstanding then
-    return ⟨opening.outstanding,total,opening.outstanding-total,contested,by omega⟩
+    return ⟨opening.outstanding,total,opening.outstanding-total,contested,by omega,by dsimp [total]; omega⟩
   throw .scope
 
 /-- Имеет значение первоначальный документ именно об этой обязанности.
@@ -111,6 +121,15 @@ def Book.assess [DecidableEq Key] [DecidableEq Party] (b : Book Key Party) (k : 
     if (e.established.atTime asOf).isNone then {e with established := .decided outcome asOf} else e)}
   return ⟨← countParts (resolve true) requested pieces disputed undisputed cut asOf,
           ← countParts (resolve false) requested pieces disputed undisputed cut asOf⟩
+
+/-- Повтор одного наблюдения о нахождении оригинала сохраняет оценку. -/
+theorem Book.repeatedCustody [DecidableEq Key] [DecidableEq Party] (book : Book Key Party)
+    (key : Target Key Party) (obs : Custody Key Party) (rs : List (Rebuttal Key Party))
+    (cut asOf : Moment) (extent : Extent) :
+    book.assess key [obs, obs] rs cut asOf extent = book.assess key [obs] rs cut asOf extent := by
+  by_cases relevant : (obs.doc.target == key && !cut.before obs.observed) = true
+  · simp [Book.assess, relevant, List.eraseDups, List.eraseDups.loop]
+  · simp [Book.assess, relevant]
 
 /-- Ответ на конкретное требование о документе. Предоставление означает
 надлежащий документ на всю рассматриваемую часть, с необходимой надписью. -/

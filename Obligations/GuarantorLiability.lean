@@ -121,15 +121,19 @@ private def firstLate (t : Timing) (day : Nat) : Except Issue Bool :=
 private def disputed (t : Timing) (day : Nat) : Except Issue Bool :=
   (t.disputedDay day).elim (.error .paymentTime) Except.ok
 
+/-- Срез для дневного начисления с учётом уже установленных погашений. -/
+def openingFileForDay (f : File Key Party) (day : Nat) (asOf : Moment) : File Key Party :=
+  let c := f.caseData
+  let prior := (c.receivedAt asOf.day).filter (fun r => r.day < day)
+  {f with caseData := {c with receipts := prior, offsets := []}}
+
 /-- База на начало календарного дня. Дневная выплата основного долга
 уменьшает базу следующего дня. Установленный позже зачёт учитывается
 с даты его погашающего эффекта в пределах принятых доказательств. -/
 def lateBase [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (p : Proceedings Key Party)
     (timing : Timing) (day : Nat) (asOf : Moment) : Except Issue Nat := do
   if asOf.day < day then return 0
-  let c := f.caseData
-  let prior := (c.receivedAt asOf.day).filter (fun r => r.day < day)
-  let morning := {f with caseData := {c with receipts := prior, offsets := []}}
+  let morning := openingFileForDay f day asOf
   let some r ← (handle morning p ⟨day,0⟩).mapError Issue.response | return 0
   let amount := quantity r.review.outstanding
   if amount = 0 || !r.review.refusalReasons.isEmpty then return 0
@@ -167,6 +171,32 @@ def lateBase [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (p : Pro
         if n > amount then throw .paymentTime
         return n
   return if late then amount else 0
+
+/-- Когда приостановка действует на начало дня и не оканчивается внутри
+него, положительный остаток требования не создаёт процентной базы за день. -/
+theorem suspendedDayBase [DecidableEq Key] [DecidableEq Party] (f : File Key Party)
+    (p : Proceedings Key Party) (timing : Timing) (day : Nat) (asOf : Moment)
+    (h : Hold Key) (r : GuaranteeResponse.Report Key Party)
+    (debt : Obligation Party (Transfer Key)) (untilTime : Moment)
+    (hold : p.hold = some h) (past : day ≤ asOf.day)
+    (seen : handle (openingFileForDay f day asOf) p ⟨day,0⟩ = .ok (some r))
+    (route : r.action = .suspended debt untilTime)
+    (noEnd : ∀ t, t = h.duration.endAt h.start ∨ h.lifted = some t → t.day ≠ day ∨ t.withinDay = 0) :
+    lateBase f p timing day asOf = .ok 0 := by
+  let stop := (h.lifted.filter (fun t => byTime t asOf && t.before (h.duration.endAt h.start))).getD
+    (h.duration.endAt h.start)
+  have choice : stop = h.duration.endAt h.start ∨ h.lifted = some stop := by
+    cases lifted : h.lifted with
+    | none => simp [stop,lifted,Option.filter,Option.getD]
+    | some t =>
+      cases keep : byTime t asOf && t.before (h.duration.endAt h.start) <;>
+        simp [stop,lifted,Option.filter,Option.getD,keep]
+  have no := noEnd stop choice
+  dsimp only [stop] at no
+  unfold lateBase
+  rcases no with boundary | boundary <;>
+    simp [Nat.not_lt.mpr past,seen,route,hold,boundary,bind,Except.bind,pure,Except.pure,Except.mapError]
+
 
 private def accrued [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (p : Proceedings Key Party)
     (timing : Timing) (rates : Interest) (asOf : Moment) (ends : Release.Book Key Party) : Except Issue (Nat × Option Moment) := do
@@ -279,6 +309,58 @@ private def limitFor [DecidableEq Key] [DecidableEq Party] (f : File Key Party) 
       | .needsInterpretation => if clause != result then result := .interpretationRequired
   return result
 
+/-- Выплаты по подходящей гарантии и валюте до даты расчёта включительно.
+Повторы и противоречия сверяются по номеру проводки. -/
+def Evidence.posted [DecidableEq Key] [DecidableEq Party] (e : Evidence Key Party)
+    (g : Terms Key Party) (asOf : Moment) : Except Issue (List (Key × ReceiptOfRedress Key Party)) :=
+  unique (e.redress.filter fun x => x.2.guarantee = g.id && x.2.cash = e.cash && byTime x.2.atTime asOf)
+
+/-- Для конкуренции требований важна редакция на дату расчёта.
+Позднейшее исправление не скрывает уже отправленную версию. Если журнал
+повреждён, сохраняем проверку даты имеющегося пакета. Для подтверждения
+полноты списка нужна отдельная проверка журнала. -/
+def sentBy [DecidableEq Key] (c : Case Key Party) (asOf : Moment)
+    (raw : Presentation.Filing Key Party) : Bool :=
+  let version := c.filing raw.main.guarantee raw.main.demand (some (.atMoment asOf))
+  byTime (version.toOption.getD raw).main.sent asOf
+
+/-- Учёт исполненного и оставшегося лимита после оценки потерь и санкций. -/
+def settle [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (p : Proceedings Key Party)
+    (e : Evidence Key Party) (asOf : Moment) (s : State Key Party)
+    (performance : Option (Obligation Party (Transfer Key)))
+    (interest sanction delayLoss damagesAbove otherLoss : Nat) (limit : LiabilityLimit) :
+    Except Issue (Award Key Party) := do
+  let g := s.initial
+  let holder := s.holderAt asOf
+  let monetary := match g.subject with | .money _ => true | _ => false
+  let gross := interest + sanction + damagesAbove + otherLoss
+  let mut received := 0
+  let mut otherPaid := 0
+  for (_,r) in ← e.posted g asOf do
+    if r.amount = 0 || r.discharges = some false then continue
+    if r.demand != p.demand && limit = .ordinary then continue
+    if r.discharges.isNone then throw .title
+    if r.demand = p.demand && (← (s.releases.keepsAccrued r.atTime asOf).mapError (fun why => Issue.file (.release why))) then
+      received := received+r.amount
+    else otherPaid := otherPaid+r.amount
+  let mut available := none
+  match limit with
+  | .ordinary => pure ()
+  | .interpretationRequired => throw .limit
+  | .additional cap | .includingPrincipal cap =>
+    let others := (f.caseData.filings.getD []).any (fun raw => raw.main.guarantee = g.id &&
+      raw.main.demand != p.demand && sentBy f.caseData asOf raw)
+    if others && e.reservedForOthers.isNone then throw .otherClaims
+    let allocated := otherPaid + e.reservedForOthers.getD 0
+    if limit = .includingPrincipal cap then
+      if !monetary then throw .currency
+      let paid ← (f.principalPaid asOf).mapError Issue.file
+      available := some (cap - (paid + quantity performance + allocated))
+    else available := some (cap - allocated)
+  let liability ← applyLimit gross available e.conduct
+  let additional := Money.paymentDuty g.guarantor holder (Transfer.mk (.money e.cash)) (liability - received)
+  return ⟨performance,interest,sanction,delayLoss,otherLoss,liability,received,additional⟩
+
 /-- Банковская гарантия и полная уступка с переходом сопутствующих
 процентов. Самостоятельная позиция по убыткам требует принадлежности
 права именно этому бенефициару. -/
@@ -331,32 +413,6 @@ def assess [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (p : Proce
   let gross := interest + sanction + damagesAbove + otherLoss
   let limit ← if gross = 0 || e.conduct = .intentional || e.conduct = .absenceNotProvedInCourt then
     pure LiabilityLimit.ordinary else limitFor f s p asOf (if e.penalty.isSome then none else firstBreach)
-  let mut received := 0
-  let mut otherPaid := 0
-  let credits := e.redress.filter fun x => x.2.guarantee = g.id && x.2.cash = e.cash && byTime x.2.atTime asOf
-  for (_,r) in ← unique credits do
-    if r.amount = 0 || r.discharges = some false then continue
-    if r.demand != p.demand && limit = .ordinary then continue
-    if r.discharges.isNone then throw .title
-    if r.demand = p.demand && (← (s.releases.keepsAccrued r.atTime asOf).mapError (fun why => Issue.file (.release why))) then
-      received := received+r.amount
-    else otherPaid := otherPaid+r.amount
-  let mut available := none
-  match limit with
-  | .ordinary => pure ()
-  | .interpretationRequired => throw .limit
-  | .additional cap | .includingPrincipal cap =>
-    let others := (f.caseData.filings.getD []).any (fun raw => raw.main.guarantee = g.id &&
-      raw.main.demand != p.demand && byTime raw.main.sent asOf)
-    if others && e.reservedForOthers.isNone then throw .otherClaims
-    let allocated := otherPaid + e.reservedForOthers.getD 0
-    if limit = .includingPrincipal cap then
-      if !monetary then throw .currency
-      let paid ← (f.principalPaid asOf).mapError Issue.file
-      available := some (cap - (paid + quantity performance + allocated))
-    else available := some (cap - allocated)
-  let liability ← applyLimit gross available e.conduct
-  let additional := Money.paymentDuty g.guarantor holder (Transfer.mk (.money e.cash)) (liability - received)
-  return ⟨performance,interest,sanction,delayLoss,otherLoss,liability,received,additional⟩
+  settle f p e asOf s performance interest sanction delayLoss damagesAbove otherLoss limit
 
 end Obligations.IndependentGuarantee.GuarantorLiability

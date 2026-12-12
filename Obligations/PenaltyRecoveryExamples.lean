@@ -61,7 +61,16 @@ private def findings : Penalty.Findings := {
   exceptionalCase := true,unjustifiedBenefitProved := true}
 private def reduced : WorkSanction String := {sanction 800 with
   lastDay := some 22
-  review := some ⟨22,t 26,findings,none,some 500,0⟩}
+  review := some ⟨22,t 26,findings,none,some 500,0,.bookGap⟩}
+private def oneUnit (reading : Penalty.MinimumUnitReading) : WorkSanction String :=
+  {sanction 1 with lastDay := some 22, review := some {
+    throughDay := 22, known := t 26, findings, award333 := some 1, minimumUnit := reading}}
+
+example : check f (oneUnit .bookGap) (some (term .cumulative)) =
+    .ok (.payable (.error .minimumPenaltyUnitUnresolved) (.ok 1900)) ∧
+    check f (oneUnit .keepMinimum) = both 1 1899 := by
+  exact ⟨rfl, rfl⟩
+
 private def oral : WorkSanction String := {sanction 500 with clause := some {clause 500 with form := .oral}}
 example :
     check uncertain = .ok (.payable (.ok 500) (.error (.estimateRequired "потеря"))) ∧

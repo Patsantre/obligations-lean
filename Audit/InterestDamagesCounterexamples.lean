@@ -179,4 +179,24 @@ theorem paymentDayAndShorterPeriod :
     viaRecovery {delayed with shorterThrough := some 3} (losses delayed) = result 20 0 80 := by
   exact ⟨rfl,rfl⟩
 
+/-- При совместном взыскании общий долг 94 состоит из 30 процентов,
+60 пени и 4 убытков в пределах установленной меры. -/
+private def cappedPayments :=
+  let capped := {(losses delayed) with limit := .byLaw 4}
+  let i := payment .paidInterest395 35
+  let p := payment .paidPenalty 70
+  [payableAmounts (combined clearDays capped),
+   payableAmounts (combined clearDays {capped with receipts := [i,i]}),
+   payableAmounts (combined clearDays {capped with receipts := [p]})]
+
+#guard cappedPayments == [some (30,60,4),some (0,59,0),some (24,0,0)]
+
+private def datedBalances :=
+  let i := payment .paidInterest395 45
+  let d := {payment .paidDamages 2 with id := "убытки",when := close 4,known := close 4}
+  let f := {(losses oneDay) with limit := .byLaw 4,receipts := [i,d,i]}
+  [2,3,4].map (fun day => payableAmounts (viaRecovery oneDay f twoSanctions {} day))
+
+#guard datedBalances == [some (40,20,4),some (0,19,0),some (0,17,0)]
+
 end Audit.InterestDamages

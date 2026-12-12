@@ -41,6 +41,12 @@ structure Report (Key Party : Type) where
   documentBack : Bool
   pending : List (Release.Pending Key Party)
 
+def firstEvents (events : List Fact) := events.filter (fun e => !events.any (·.before e))
+
+def accessAt (events : List Fact) (missedWindow pastFilingHour opened : Bool) : Access :=
+  if !events.isEmpty then .closed else if missedWindow then .noEffectiveWindow else
+    if pastFilingHour then .pastFilingHour else if opened then .accepting else .awaitingStart
+
 def inspect [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (asOf : Moment) :
     Except Variation.Error (Report Key Party) := do
   let s ← f.stateAt asOf
@@ -63,10 +69,8 @@ def inspect [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (asOf : M
     if let .revoke := rev.change then facts := ⟨.other,.exact rev.atTime⟩ :: facts
   if let some d := f.caseData.dischargedOn.filter (· ≤ asOf.day) then facts := ⟨.other,⟨d,none⟩⟩ :: facts
   let events := facts.eraseDups
-  let first := events.filter (fun e => !events.any (·.before e))
-  let access := if !events.isEmpty then .closed else if missedWindow then .noEffectiveWindow else
-    if pastFilingHour then .pastFilingHour else
-    if opened.isSome then .accepting else .awaitingStart
+  let first := firstEvents events
+  let access := accessAt events missedWindow pastFilingHour opened.isSome
   return ⟨g.id,g.guarantor,g.principal,asOf,access,events,first,s.releases.documentBack,s.releases.pending⟩
 
 structure Position (Key Party : Type) where

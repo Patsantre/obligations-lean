@@ -106,7 +106,7 @@ def ChainState.collected [DecidableEq Key] [DecidableEq Party] (s : ChainState K
     (collector beneficiary : Party) := s.account.atOld.foldl (fun total r =>
   if s.collectionParties.lookup r.1 = some (collector,beneficiary) then total+r.2.credited else total) (s.account.withAgent collector beneficiary)
 
-private def Series.applyMove [DecidableEq Key] [DecidableEq Party] (chain : Series Key Party Item)
+def Series.applyMove [DecidableEq Key] [DecidableEq Party] (chain : Series Key Party Item)
     (s : ChainState Key Party chain.base.claim.quantity) (entry : NextTransfer Key Party) :
     Except Issue (ChainState Key Party chain.base.claim.quantity) := do
   let f := chain.base
@@ -132,7 +132,7 @@ private def Series.applyMove [DecidableEq Key] [DecidableEq Party] (chain : Seri
   return {s with account,stages := s.stages ++ [⟨p,finding,d.assigned,account.byIdentity-a.byIdentity⟩]
                  protectedFormer := if d.mayPerformToOld then p.move.fromParty :: s.protectedFormer else s.protectedFormer}
 
-private def Series.movesThrough [DecidableEq Key] [DecidableEq Party] (chain : Series Key Party Item)
+def Series.movesThrough [DecidableEq Key] [DecidableEq Party] (chain : Series Key Party Item)
     (cut : Moment) : Except Issue (List (NextTransfer Key Party)) := do
   let f := chain.base
   if cut.before f.opening || !f.includesMove f.proposal.move.effective then throw .chronology
@@ -173,7 +173,7 @@ private def Series.movesThrough [DecidableEq Key] [DecidableEq Party] (chain : S
   if result.length != seen.length+1 then throw .chronology
   return result.reverse
 
-private def Series.post [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (chain : Series Key Party Item)
+def Series.post [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (chain : Series Key Party Item)
     (s : ChainState Key Party chain.base.claim.quantity) (row : Entry Key (Posting Key Party Item)) :
     Except Issue (ChainState Key Party chain.base.claim.quantity) := do
   let f := chain.base
@@ -245,7 +245,25 @@ def Series.atTime [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (chai
   for p in moves do s ← chain.applyMove s p
   return s
 
-private def Series.lastMoveState [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (chain : Series Key Party Item)
+/-- Выписка по одной уступке без платежей до среза даёт тот же счёт,
+что и применение сделки к исходному требованию. -/
+theorem Series.single_account [DecidableEq Key] [DecidableEq Party] [DecidableEq Item]
+    (chain : Series Key Party Item) (cut : Moment)
+    (single : chain.subsequent = []) (noCash : chain.base.paymentRows cut = .ok [])
+    (opened : cut.before chain.base.opening = false)
+    (included : chain.base.includesMove chain.base.proposal.move.effective = true)
+    (complete : chain.base.completeThrough.before cut = false)
+    (effective : cut.before chain.base.proposal.move.effective = false) :
+    (chain.atTime cut).map ChainState.account = chain.base.move (Account.opening chain.base.claim) := by
+  have moves : chain.movesThrough cut = .ok [⟨chain.base.proposal,none⟩] := by
+    simp [Series.movesThrough,single,opened,included,complete,effective,rowsThrough,
+      List.forIn,List.forIn.loop,bind,Except.bind,pure,Except.pure]
+    rfl
+  cases run : chain.base.move (Account.opening chain.base.claim) <;>
+    simp [Series.atTime,moves,noCash,Series.applyMove,run,List.isEmpty,List.forIn,List.forIn.loop,
+      bind,Except.bind,pure,Except.pure,Except.map]
+
+def Series.lastMoveState [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (chain : Series Key Party Item)
     (cut : Moment) : Except Issue (ChainState Key Party chain.base.claim.quantity) := do
   let f := chain.base
   -- Для принадлежности на момент последнего перехода важны платежи до

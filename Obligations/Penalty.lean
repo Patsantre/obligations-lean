@@ -177,6 +177,17 @@ def Incident.assess (b : Incident Id Party) (selected : Selected) (period : Peri
   ⟨priced selected.tariff (b.bases period asOf false),
    priced selected.tariff (b.bases period asOf true)⟩
 
+/-- Один установленный день и фиксированный штраф. Нулевая денежная база
+допустима для неденежного нарушения. -/
+theorem Incident.fixedOnDay (i : Incident Id Party) (origin : Origin) (n day base : Nat)
+    (breach : i.breachOn day = some base) (liable : i.responsibleOn day = .liable) :
+    i.assess ⟨origin,⟨n,0,none⟩⟩ ⟨day,none⟩ day =
+      ⟨Nominal.reduced (n * 10000) 10000 (by decide), Nominal.reduced (n * 10000) 10000 (by decide)⟩ := by
+  have one : day + 1 - day = 1 := by omega
+  have singleton : List.range 1 = [0] := rfl
+  simp [Incident.assess,Incident.bases,priced,Tariff.scaledAt,Option.elim,one,singleton,
+    List.foldl,breach,liable]
+
 def Bounds.amount (b : Bounds) (rounding : Rounding) : Except Issue Nat := do
   let lo ← (b.confirmed.quote .one rounding).mapError fun _ => Issue.roundingNeeded
   let hi ← (b.possible.quote .one rounding).mapError fun _ => Issue.roundingNeeded

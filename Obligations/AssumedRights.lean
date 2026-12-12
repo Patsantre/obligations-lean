@@ -24,7 +24,7 @@ structure Rights (Key Party : Type) where
   ref : Ref Key Party
   excluded : List (Exclusion Key) := []
 
-private def Rights.includes [DecidableEq Key] [DecidableEq Party] (rights : Rights Key Party)
+def Rights.includes [DecidableEq Key] [DecidableEq Party] (rights : Rights Key Party)
     (ref : Ref Key Party) (right : RightKind Key) (cut asOf : Moment) : Except Problem Bool := do
   if ref != rights.ref then throw .scope
   let rows := rights.excluded.filter (fun e => e.right == right && !cut.before e.effective)

@@ -154,7 +154,7 @@ private def File.check [DecidableEq Key] [DecidableEq Party] (f : File Key Party
 def File.rows [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (f : File Key Party Item) (cut : Moment) :=
   (ClaimTransfer.rowsThrough f.debt.claim.id f.debt.time cut (f.debt.carried ++ f.journal) f.debt.includeOpening).mapError Problem.ledger
 
-private def Source.post [DecidableEq Party] [DecidableEq Item] [DecidableEq Key] (source : Source Key Party Item)
+def Source.post [DecidableEq Party] [DecidableEq Item] [DecidableEq Key] (source : Source Key Party Item)
     (r : Ref Key Party) (capacityAt : Key → Option (Capacity Key Party)) (s : Running Key Party source.claim.quantity) (decision : Decision) (key : Key) (when : Moment) (x : Receipt Key Party Item) :
     Except Problem (Running Key Party source.claim.quantity) := do
   if x.recipient != r.creditor || x.item != source.claim.item || x.payer == r.creditor then throw .wrongReceipt

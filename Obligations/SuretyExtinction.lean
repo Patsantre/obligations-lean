@@ -141,6 +141,13 @@ structure CreditorClaims (Party : Type) where
   onDebtor : Option (Obligation Party Nat)
   onSurety : Option (Obligation Party Nat)
 
+/-- Границы, полученные по всем подходящим искам. concurrent учитывает
+требования, порядок которых относительно ликвидации ещё не установлен. -/
+def resolveFiledPrincipal (collectible lower upper concurrent : Nat) : Except EndIssue Nat :=
+  if min collectible lower = min collectible (upper + concurrent) then .ok (min collectible lower)
+  else if min collectible upper < min collectible (upper + concurrent) then .error .simultaneousEvents
+  else .error .filingScopeUnresolved
+
 /-- Простая форма иска содержит только сумму. Для каждого иска оцениваем,
 сколько ранее предъявленного капитала могло остаться после платежей. По
 нескольким искам их предметы могут пересекаться. Точная разбивка по взносам
@@ -168,9 +175,7 @@ private def survivingPrincipal [DecidableEq Id] [DecidableEq Party] (f : Recover
       let laterPayments := paid - totalBy loan.payments (day - 1)
       lower := max lower (claimed - laterPayments)
       upper := upper + claimed
-  if min collectible lower = min collectible (upper + concurrent) then return min collectible lower
-  if min collectible upper < min collectible (upper + concurrent) then throw .simultaneousEvents
-  throw .filingScopeUnresolved
+  resolveFiledPrincipal collectible lower upper concurrent
 
 /-- Суд признал недействительным конкретное исполнение, основной долг
 в этой сумме считается непогашенным. Индекс относится к неизменному
@@ -206,5 +211,43 @@ def creditorClaims [DecidableEq Id] [DecidableEq Party] (f : RecoveryFile Id Par
       return ⟨none,Money.paymentDuty t.surety t.creditor id preserved⟩
   | .none | .loanContractTerminated _ => pure ()
   return ⟨main,s⟩
+
+/-- После ликвидации при пустом списке предъявлений и успешной оценке
+долга у кредитора не остаётся ни одного из двух требований. -/
+theorem liquidationWithoutFilings [DecidableEq Id] [DecidableEq Party]
+    (f : RecoveryFile Id Party) (asOf amount : Nat) (cut : Moment)
+    (d : DemandFacts) (hearing : Option (Hearing Id Party)) (order : Imputation)
+    (same : f.terms.selects f.loan.id f.loan.debtor f.loan.creditor = true)
+    (ended : cut.day ≤ asOf) (assessed : f.collectiblePrincipal asOf d hearing order = .ok amount) :
+    creditorClaims f asOf (.debtorLiquidated cut) [] d hearing order = .ok ⟨none,none⟩ := by
+  by_cases zero : amount = 0 <;>
+    simp [creditorClaims, same, ended, assessed, zero, survivingPrincipal, resolveFiledPrincipal,
+      bind, pure, Except.bind, Except.pure, Money.paymentDuty]
+
+/-- Один надлежащий иск по просроченному капиталу до ликвидации.
+Без последующих платежей сохраняется предъявленная часть, ограниченная
+просрочкой на дату иска и взыскиваемым остатком на дату оценки. -/
+theorem liquidationWithOneFiling [DecidableEq Id] [DecidableEq Party]
+    (f : RecoveryFile Id Party) (asOf amount : Nat) (cut : Moment) (s : Filing Id Party)
+    (d : DemandFacts) (hearing : Option (Hearing Id Party)) (order : Imputation)
+    (same : f.terms.selects f.loan.id f.loan.debtor f.loan.creditor = true)
+    (ended : cut.day ≤ asOf) (assessed : f.collectiblePrincipal asOf d hearing order = .ok amount)
+    (debt : s.debt = f.loan.id) (instrument : s.undertaking = f.terms.id)
+    (claimant : s.claimant = f.terms.creditor) (respondent : s.respondent = f.terms.surety)
+    (route : s.route ≠ .informalDemand) (before : cut.before s.atTime = false)
+    (distinct : s.atTime ≠ cut) (day : s.atTime.day ≠ 0)
+    (effective : f.terms.effectiveFrom ≤ s.atTime.day) (active : f.terms.activeOn s.atTime.day = true)
+    (payments : totalBy (postedInstallments f.loan f.journal).payments asOf =
+      totalBy (postedInstallments f.loan f.journal).payments (s.atTime.day - 1)) :
+    let prior := loanPosition (postedInstallments f.loan f.journal) f.status f.calendar (s.atTime.day - 1)
+    creditorClaims f asOf (.debtorLiquidated cut) [s] d hearing order =
+      .ok ⟨none, Money.paymentDuty f.terms.surety f.terms.creditor id
+        (min amount (min s.principalClaimed prior.due))⟩ := by
+  have idEq : (postedInstallments f.loan f.journal).id = f.loan.id := rfl
+  by_cases zero : amount = 0 <;>
+    simp [creditorClaims, same, ended, assessed, zero, survivingPrincipal, resolveFiledPrincipal,
+      debt, instrument, claimant, respondent, route, before, distinct, day, Nat.not_lt.mpr effective,
+      active, payments, idEq, bind, pure, Except.bind, Except.pure, Money.paymentDuty,
+      List.forIn, List.forIn.loop]
 
 end Obligations.Surety

@@ -25,7 +25,7 @@ structure Turnover where
 def Turnover.balance (t : Turnover) : Except Problem Nat :=
   if t.least = t.most then .ok t.least else .error .classification
 
-private def Turnover.addLot [DecidableEq Key] [DecidableEq Party] (t : Turnover)
+def Turnover.addLot [DecidableEq Key] [DecidableEq Party] (t : Turnover)
     (rule : CollectionRule) (id right receipt : Key) (old newHolder : Party) (lot : AtOld)
     (evidence : List (Attribution Key Party)) (asOf : Moment) : Except Problem Turnover := do
   let reported := (evidence.filter (fun e => e.deal == id && e.right == right && e.receipt == receipt &&
@@ -41,7 +41,7 @@ def turnover [DecidableEq Key] [DecidableEq Party] (s : Account Key Party face) 
   s.atOld.foldlM (fun t (id,lot) => t.addLot f.collectionRule f.proposal.id f.claim.id id f.claim.creditor
     f.proposal.move.toParty lot evidence asOf) {}
 
-private def pairTurnover [DecidableEq Key] [DecidableEq Party] (s : ChainState Key Party face)
+def pairTurnover [DecidableEq Key] [DecidableEq Party] (s : ChainState Key Party face)
     (deal right : Key) (old current : Party) (rule : CollectionRule)
     (evidence : List (Attribution Key Party)) (asOf : Moment) : Except Problem Turnover :=
   s.account.atOld.foldlM (fun total (id,lot) =>

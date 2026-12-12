@@ -71,6 +71,26 @@ example :
     balances (noticeBook (.received 11) "пересмотр цены") 13 = .ok (1,120000) := by
   repeat' first | apply And.intro | rfl
 
+private def updateOpening (states : List Evidence) :=
+  let event : Delay.EndOfPerformance String String :=
+    ⟨delivery.case.schedule.ref,"основание",t 13,⟨0,1⟩,.otherDischarge,.pending⟩
+  let source := {delivery with case := {delivery.case with
+    ends := states.map (fun state => {event with established := state})}}
+  let row := legal (.event (.legalAct "акт") yes)
+  let b : Book String String := {duties := [source],records := [row]}
+  b.remaining give (t 13) (t 30)
+
+/-- Одно обновление не может стереть опровержение того же события
+из исходной истории из-за порядка исходных записей. -/
+theorem conflicting_opening_order (pendingFirst : Bool) :
+    updateOpening (if pendingFirst then [.pending,no] else [no,.pending]) =
+      .error (.conflictingEntry "основание") := by
+  cases pendingFirst <;> rfl
+
+example : updateOpening [.pending,.pending] = .ok 0 ∧ updateOpening [yes,yes] = .ok 0 ∧
+    updateOpening [no,no] = .error (.conflictingEntry "основание") := by
+  exact ⟨rfl,rfl,rfl⟩
+
 -- Запоздалое исполнение и убытки рассчитываются из одной истории передачи.
 private def late : Record String String := ⟨give,"передача станка",t 13,.whole,yes,.performance no yes⟩
 private def accepted := under late
@@ -122,6 +142,17 @@ example :
     assessed [{custody with holder := sale.seller}] [] = .ok (90000,0,90000,0) ∧
     assessed [{custody with doc := {original with givenTo := "посторонний"}}] [] = .ok (90000,0,90000,0) := by
   repeat' first | apply And.intro | rfl
+
+-- Расписка уже подтвердила 40000, ещё 30000 проведены по журналу.
+-- Повтор одного оригинала затрагивает только оставшиеся 50000.
+private def afterReceipt (obs : List (Custody String String)) := do
+  let a ← receipted.assess pay obs [] (t 18) (t 30)
+  return (a.upper.recordedBalance,a.upper.presumedExtinguished,a.upper.unexcluded)
+
+example : afterReceipt [] = .ok (50000,0,50000) ∧
+    afterReceipt [custody] = .ok (50000,50000,0) ∧
+    afterReceipt [custody,custody] = afterReceipt [custody] := by
+  exact ⟨rfl,rfl,rfl⟩
 
 private def unclear (obs : List (Custody String String)) := do
   let a ← (under disputedPayment).assess pay obs [] (t 18) (t 30)

@@ -207,4 +207,11 @@ def Case.creditorAward [DecidableEq Key] [DecidableEq Party] (c : Case Key Party
     else if liable then .liable else if uncertain then .unknown else .excused
   f.award (some ⟨f.ref,duty⟩) cut asOf pay
 
+theorem no_delay_ground [DecidableEq K] [DecidableEq P] (c : Delay.Case K P)
+    (fault : Responsibility.Case K P) (part : Portion) (t known : Moment) (p : Position)
+    (same : c.schedule.ref = fault.ref) (atTime : c.position part t known = .ok p)
+    (excluded : p.debtorDelay.possible < part.hi - part.lo) :
+    c.covers fault part (.delay t) known = .ok (some false) := by
+  simp [Delay.Case.covers,same,atTime,allUnits,excluded,together,bind,Except.bind,pure,Except.pure]
+
 end Obligations.Delay

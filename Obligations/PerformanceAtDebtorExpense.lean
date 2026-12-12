@@ -254,13 +254,86 @@ def Book.position [DecidableEq Key] [DecidableEq Party] (book : Book Key Party) 
   if saved > lot.units*lot.price then throw .identity
   return {out with saved}
 
+/-- Одно уже выданное поручение стороннему исполнителю по согласованному
+разумному пределу цены. Сметная и понесённая затраты различаются флагом incurred. -/
+structure Replacement (Key Party : Type) where
+  breach : Breach Key Party
+  lot : Cover.Lot Key
+  provider : Party
+  id : Key
+  receipt : Key
+  ordered : Moment
+  units : Nat
+  fee : Nat
+  ceiling : Nat
+  saving : Nat
+  incurred : Bool
+
+def Replacement.book (x : Replacement Key Party) : Book Key Party :=
+  let r := x.breach.ref
+  let t := x.ordered
+  let fact := Evidence.decided true t
+  let j : Job Key Party := ⟨r,x.id,r.creditor,.thirdParty x.provider (.admitted x.ceiling t),
+    x.lot.item,x.units,t,t,fact,none,some ⟨x.id,t,t,x.saving⟩⟩
+  let c : Cost Key Party := ⟨r,x.receipt,x.id,r.creditor,x.lot.currency,.providerFee,x.fee,t,t,x.incurred,fact⟩
+  ⟨⟨.work,none,none⟩,t,[j],[c]⟩
+
+def Replacement.supported (x : Replacement Key Party) : Prop :=
+  x.lot.side = .buy ∧ x.ordered.before x.breach.ref.occurred = false ∧
+  x.provider ≠ x.breach.ref.creditor ∧ x.provider ≠ x.breach.ref.debtor ∧
+  0 < x.units ∧ x.units ≤ x.lot.units ∧ x.saving ≤ x.units*x.lot.price ∧ x.breach.liability = .liable
+
+def Replacement.feeDue (x : Replacement Key Party) := if x.incurred then min x.ceiling x.fee else 0
+
+theorem Replacement.position [DecidableEq Key] [DecidableEq Party] (x : Replacement Key Party)
+    (known : Moment) (clock : known.before x.ordered = false) (valid : x.supported) :
+    x.book.position x.breach x.lot (fun _ => .ok x.lot.units) x.ordered known =
+      .ok ⟨x.lot.units,⟨0,x.units⟩,x.feeDue,x.saving,if x.feeDue > 0 then some x.ordered else none⟩ := by
+  obtain ⟨buy,chron,pc,pd,positive,units,saving,liable⟩ := valid
+  have self : x.ordered.before x.ordered = false := by simp [Moment.before]
+  have overall := Nat.le_trans saving (Nat.mul_le_mul_right x.lot.price units)
+  have feePos : 0 < x.fee ↔ x.fee ≠ 0 := by omega
+  cases incurred : x.incurred <;> by_cases free : x.fee = 0 <;>
+    simp [Book.position,book,Book.jobsAt,Book.costsAt,insertUnique,capacity,volume,Id.run,Price.allow,
+      Rules.allows,Evidence.atTime,feeDue,buy,chron,clock,self,pc,pd,Nat.ne_of_gt positive,liable,
+      Nat.not_lt.mpr units,Nat.not_lt.mpr saving,Nat.not_lt.mpr overall,incurred,feePos,free,List.find?,List.filter,
+      List.isEmpty,List.forIn,List.forIn.loop,Option.all,Except.mapError,pure,Except.pure,bind,Except.bind]
+
+  by_cases admitted : 0 < min x.ceiling x.fee <;> simp [admitted,Nat.not_lt.mpr overall]
+
+def Replacement.proposal (x : Replacement Key Party) (n : Nat) : Proposal Key Party :=
+  ⟨x.breach.ref,x.breach.ref.creditor,x.lot.item,n,.own,0,.decided true x.ordered⟩
+
+theorem Replacement.canArrange [DecidableEq Key] [DecidableEq Party] (x : Replacement Key Party)
+    (known : Moment) (clock : known.before x.ordered = false) (valid : x.supported) (n : Nat) :
+    x.book.mayArrange x.breach x.lot (fun _ => .ok x.lot.units) (x.proposal n) x.ordered known =
+      .ok (decide (0 < n ∧ n + x.units ≤ x.lot.units)) := by
+  obtain ⟨buy,chron,pc,pd,positive,units,_,_⟩ := valid
+  have self : x.ordered.before x.ordered = false := by simp [Moment.before]
+  simp [Book.mayArrange,book,proposal,Book.jobsAt,insertUnique,capacity,volume,Id.run,Rules.allows,
+    Evidence.atTime,buy,chron,clock,self,pc,pd,Nat.ne_of_gt positive,Nat.not_lt.mpr units,
+    Position.available,List.forIn,List.forIn.loop,Except.mapError,pure,Except.pure,bind,Except.bind]
+
+  by_cases zero : n = 0
+  · simp [zero]
+  · have positiveN := Nat.pos_of_ne_zero zero
+    by_cases fits : n + x.units ≤ x.lot.units
+    · have h : ¬ x.lot.units - x.units < n := by omega
+      simp [zero,positiveN,fits,h]
+    · have h : x.lot.units - x.units < n := by omega
+      simp [zero,positiveN,fits,h]
+
 /-- Одна статья расходов на замену и отдельные доказанные последствия того же
 нарушения. Проводки о возмещении читаются из обычного дела об убытках. -/
 def award [DecidableEq Key] [DecidableEq Party] (p : Position) (b : Breach Key Party) (f : File Key Party)
-    (head : Key) (cut asOf : Moment) (pay : Key → Nat → Act) : Except (Issue Key) (Award Party Act) := do
+    (head : Key) (cut asOf : Moment) (pay : Key → Nat → Act)
+    (actualAtReview : Option (Moment × Nat) := none) : Except (Issue Key) (Award Party Act) := do
   if b.ref != f.ref || f.heads.any (·.id == head) then throw .scope
   let some first := p.firstCost | return ← f.award (some b) cut asOf pay
-  let h : Head Key := ⟨head,first,.decided true asOf,.actual (.established p.additionalCost asOf)⟩
+  let amount : Amount Key := match actualAtReview with
+    | none => .established p.additionalCost asOf
+    | some (stamp, covered) => .reviewedExpense p.additionalCost asOf stamp covered
+  let h : Head Key := ⟨head,first,.decided true asOf,.actual amount⟩
   {f with heads := h :: f.heads}.award (some b) cut asOf pay
 
 def workClaim [DecidableEq Key] [DecidableEq Party] [DecidableEq Item]
@@ -284,7 +357,14 @@ def workClaim [DecidableEq Key] [DecidableEq Party] [DecidableEq Item]
   if book.costs.any (fun row => row.ref == b.ref && row.incurred && !cut.before row.when &&
       f.heads.any (·.id == row.id)) then throw (.damages .scope)
   let p ← book.position b lot (fun stamp => (snapshot stamp).map Cover.Lot.units) cut asOf
-  return (p,← (award p b f head cut asOf pay).mapError SourceIssue.damages)
+  let review ← (CreditorConduct.select f.creditorConduct f.ref (.head head) cut).mapError SourceIssue.damages
+  let mut covered := none
+  if let some r := review then
+    if r.throughTime.before cut && !r.throughTime.before b.ref.occurred then
+      let earlierLot ← Cover.workLotAt c b r.throughTime terms f.market.place catalog asOf false
+      let earlier ← book.position b earlierLot (fun stamp => (snapshot stamp).map Cover.Lot.units) r.throughTime asOf
+      covered := some (r.throughTime, earlier.additionalCost)
+  return (p,← (award p b f head cut asOf pay covered).mapError SourceIssue.damages)
 
 def workMayArrange [DecidableEq Key] [DecidableEq Party] [DecidableEq Item]
     (c : ContractTransfer.Case Key Party Item) (terms : Cover.WorkPrice Key) (site : Key)

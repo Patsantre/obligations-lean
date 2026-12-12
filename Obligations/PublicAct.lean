@@ -110,6 +110,14 @@ def Ban.assess [DecidableEq Party] (a : Ban Party) (base : Book String Party) (c
   if noRevival == none then throw (.factNeeded a.id)
   return ⟨.restored,some window,some window⟩
 
+theorem legal_alternative [DecidableEq Party] (a : Ban Party) (book : Book String Party)
+    (cut asOf : Moment) (clock : asOf.before cut = false) (order : a.starts.before a.issued = false)
+    (allowed : a.legalAlternative.atTime asOf = some true) :
+    a.assess book cut asOf = .ok ⟨.unaffected,none,none⟩ := by
+  cases starts : cut.before a.starts <;>
+    simp [Ban.assess,clock,order,starts,Ban.impact,allowed,Delay.together,known,
+      bind,Except.bind,pure,Except.pure] <;> rfl
+
 structure Result (Party : Type) where
   legal : Book String Party
   performance : Book String Party
@@ -141,6 +149,26 @@ def project [DecidableEq Party] (base : Book String Party) (acts : List (Ban Par
     performance ← attach performance a.target effect.inKind
     assessments := (a.id,effect.status) :: assessments
   return ⟨legal,performance,assessments.reverse,cut,asOf⟩
+
+/-- В успешно построенных книгах статус единственного изданного акта взят
+из оценки того же акта по исходной книге на те же даты. -/
+theorem projected_single [DecidableEq Party] (base : Book String Party) (a : Ban Party)
+    (cut seen : Moment) (issued : cut.before a.issued = false)
+    (built : project base [a] cut seen = .ok result) :
+    ∃ effect, a.assess base cut seen = .ok effect ∧
+      result.assessments = [(a.id,effect.status)] ∧ result.cut = cut ∧ result.asOf = seen := by
+  simp [project,issued,List.filter,List.eraseDups,List.eraseDups.loop,List.forIn,List.forIn.loop,
+    List.lookup,bind,Except.bind,pure,Except.pure,throw,MonadExceptOf.throw] at built
+  repeat' first | split at built | contradiction
+  cases built
+  rename_i checked
+  cases eq : a.assess base cut seen with
+  | error err => simp [eq] at checked
+  | ok effect =>
+    cases legal : attach (base.throughDate cut) a.target effect.legal <;>
+      cases perf : attach (base.throughDate cut) a.target effect.inKind <;> simp [eq,legal,perf] at checked
+    cases checked
+    exact ⟨effect,rfl,rfl,rfl,rfl⟩
 
 /-- Оценка убытков от незаконного запрета. Отмена акта сама по себе не
 устанавливает его незаконность, размер расходов или причинную связь. -/

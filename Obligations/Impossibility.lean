@@ -83,13 +83,13 @@ private def Loss.recordExtinction [DecidableEq Party] (e : Loss Party) (book : B
 
 /-- Перечень частей, остававшихся предметом обязательства при утрате.
 Уже переданные вещи и ранее прощённые доли в него не входят. -/
-def Loss.apply [DecidableEq Party] (e : Loss Party) (base : Book String Party) (cut asOf : Moment) :
-    Except (Issue String) (Result Party) := do
+private def Loss.assess [DecidableEq Party] (e : Loss Party) (base : Book String Party) (cut asOf : Moment) :
+    Except (Issue String) {r : Result Party // r.loss = e ∧ r.cut = cut ∧ r.asOf = asOf} := do
   if asOf.before cut then throw .chronology
   let b := base.throughDate cut
   let initial : Result Party := ⟨e,cut,asOf,b,.unaffected,[],false,false⟩
-  if cut.before e.when then return initial
-  if !(← known e.id (e.occurred.atTime asOf)) then return initial
+  if cut.before e.when then return ⟨initial,rfl,rfl,rfl⟩
+  if !(← known e.id (e.occurred.atTime asOf)) then return ⟨initial,rfl,rfl,rfl⟩
   let d ← base.findDuty e.target
   let p ← d.range e.extent
   if !d.case.schedule.opens.before e.when then throw .chronology
@@ -104,15 +104,15 @@ def Loss.apply [DecidableEq Party] (e : Loss Party) (base : Book String Party) (
       if let .assessed risk := e.debtorRisk then
         if e.means.possible asOf == some false && e.means.permanent.atTime asOf == some true &&
             Discharge.anyOf ([risk,e.otherCreditorRisk,e.creditorCausedByFault].map (·.atTime asOf)) == some false then
-          return {initial with book := ← e.recordExtinction b asOf}
-    return initial
-  if ← known e.id (e.means.possible asOf) then return {initial with status := .stillPossible}
+          return ⟨{initial with book := ← e.recordExtinction b asOf},rfl,rfl,rfl⟩
+    return ⟨initial,rfl,rfl,rfl⟩
+  if ← known e.id (e.means.possible asOf) then return ⟨{initial with status := .stillPossible},rfl,rfl,rfl⟩
   if !(← known e.id (e.means.permanent.atTime asOf)) then
     if let some (time,proof) := e.removed then
       if time.before e.when then throw .chronology
       if !cut.before time then
-        if ← known e.id (proof.atTime asOf) then return {initial with status := .stillPossible}
-    return {initial with status := .temporarilyBlocked,affected := parts}
+        if ← known e.id (proof.atTime asOf) then return ⟨{initial with status := .stillPossible},rfl,rfl,rfl⟩
+    return ⟨{initial with status := .temporarilyBlocked,affected := parts},rfl,rfl,rfl⟩
   let debtor ← match e.debtorRisk with
     | .assessed risk => known e.id (risk.atTime asOf)
     | .duringDelay start fault accident other => do
@@ -133,9 +133,47 @@ def Loss.apply [DecidableEq Party] (e : Loss Party) (base : Book String Party) (
       if risks.contains true && risks.contains false then throw (.factNeeded e.id)
       pure (risks.contains true)
   let creditor ← known e.id (Discharge.anyOf [e.otherCreditorRisk.atTime asOf,e.creditorCausedByFault.atTime asOf])
-  if debtor || creditor then return {initial with
-    status := .riskRemains,affected := parts,debtorAnswers := debtor,creditorAnswers := creditor}
-  return {initial with book := ← e.recordExtinction b asOf, status := .extinguished, affected := parts}
+  if debtor || creditor then return ⟨{initial with
+    status := .riskRemains,affected := parts,debtorAnswers := debtor,creditorAnswers := creditor},rfl,rfl,rfl⟩
+  return ⟨{initial with book := ← e.recordExtinction b asOf, status := .extinguished, affected := parts},rfl,rfl,rfl⟩
+
+def Loss.apply [DecidableEq Party] (e : Loss Party) (base : Book String Party) (cut asOf : Moment) :
+    Except (Issue String) (Result Party) :=
+  (e.assess base cut asOf).map Subtype.val
+
+/-- Все успешные исходы относятся к исходному событию и тем же двум датам. -/
+theorem Loss.apply_context [DecidableEq Party] (e : Loss Party) (b : Book String Party)
+    (cut seen : Moment) (r : Result Party) (h : e.apply b cut seen = .ok r) :
+    r.loss = e ∧ r.cut = cut ∧ r.asOf = seen := by
+  unfold Loss.apply at h
+  cases hres : e.assess b cut seen with
+  | error err => rw [hres] at h; cases h
+  | ok result => rw [hres] at h; cases h; exact result.property
+
+theorem Loss.known_at_cut [DecidableEq Party] (e : Loss Party) (b : Book String Party)
+    (cut seen : Moment) (h : e.apply b cut seen = .ok r) : seen.before cut = false := by
+  cases clock : seen.before cut with
+  | false => rfl
+  | true => simp [Loss.apply,Loss.assess,clock,bind,Except.bind,Except.map,throw,MonadExceptOf.throw] at h
+
+theorem Loss.before_event [DecidableEq Party] (e : Loss Party) (b : Book String Party)
+    (cut seen : Moment) (clock : seen.before cut = false) (early : cut.before e.when = true) :
+    e.apply b cut seen = .ok ⟨e,cut,seen,b.throughDate cut,.unaffected,[],false,false⟩ := by
+  simp [Loss.apply,Loss.assess,clock,early,bind,Except.bind,Except.map,pure,Except.pure]
+
+theorem open_part_possible [DecidableEq Party] (e : Loss Party) (b : Book String Party)
+    (cut seen : Moment) (d : Duty String Party) (history : Delay.Case String Party)
+    (p : Portion) (parts : List Portion) (clock : seen.before cut = false)
+    (started : cut.before e.when = false) (occurred : e.occurred.atTime seen = some true)
+    (duty : b.findDuty e.target = .ok d) (extent : d.range e.extent = .ok p)
+    (afterOpen : d.case.schedule.opens.before e.when = true)
+    (read : b.history e.target e.when seen = .ok history)
+    (now : history.openParts p e.when seen (includeRestorable := true) = .ok parts)
+    (prior : history.openParts p e.when seen .beforeEvent (includeRestorable := true) = .ok parts)
+    (live : parts.isEmpty = false) (possible : e.means.possible seen = some true) :
+    e.apply b cut seen = .ok ⟨e,cut,seen,b.throughDate cut,.stillPossible,[],false,false⟩ := by
+  simp [Loss.apply,Loss.assess,Except.map,known,clock,started,occurred,duty,extent,afterOpen,read,now,prior,live,
+    possible,bind,Except.bind,pure,Except.pure,Option.elim]
 
 /-- Постоянная утрата попадает в историю исполнения для главы 5, в том
 числе когда сторона по-прежнему отвечает деньгами за невозможность. -/

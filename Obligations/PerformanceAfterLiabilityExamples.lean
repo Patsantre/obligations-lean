@@ -51,6 +51,58 @@ example :
            sanction := {total.sanction with clause := none}} = kept := by
   repeat' first | apply And.intro | rfl
 
+private def awardAndStatus (finePaid lossPaid : Nat) :=
+  let m := payments total finePaid lossPaid
+  let award := PenaltyRecovery.award m.file m.breach m.sanction m.lossRule
+    (m.lossChoices.getD ⟨m.file.completeThrough,[]⟩) (d 20) (d 30) Prod.mk
+  (award.map (fun v => (v.penalty,v.damages)),atDay m)
+
+-- Избыток по зачётной неустойке уменьшает непогашенные убытки в том
+-- же расчёте, который определяет судьбу обязанности передать станок.
+example : awardAndStatus 100 399 = (.ok (0,1),kept) ∧
+    awardAndStatus 99 400 = (.ok (1,0),kept) ∧
+    awardAndStatus 101 399 = (.ok (0,0),closed .compensation) ∧
+    awardAndStatus 99 401 = (.ok (0,0),closed .compensation) :=
+  ⟨rfl,rfl,rfl,rfl⟩
+
+private def lossOnlySnapshot (paid : Nat) (limit : Limit := .full)
+    (terms : Option (LimitTerms String String) := none) (repair : Nat := 100) :=
+  let base := {total with sanction := {total.sanction with clause := none}}
+  let restored := receipt base (.restored "потери") "ремонт" 15 repair
+  let payment := receipt base .paidDamages "возмещение" 18 paid
+  let m := {base with file := {base.file with limit, limitTerms := terms, receipts := [restored,payment,payment]}}
+  let award := PenaltyRecovery.award m.file m.breach m.sanction m.lossRule
+    (m.lossChoices.getD ⟨m.file.completeThrough,[]⟩) (d 20) (d 30) Prod.mk
+  (m.compensationBalances m.file (d 20) (d 30),award.map (fun v => (v.penalty,v.damages)),atDay m)
+
+example :
+    lossOnlySnapshot 399 = (.ok (.payable (.ok 0) (.ok 1)),.ok (0,1),kept) ∧
+    lossOnlySnapshot 400 = (.ok (.payable (.ok 0) (.ok 0)),.ok (0,0),closed .compensation) :=
+  ⟨rfl,rfl⟩
+
+example :
+    lossOnlySnapshot 249 (.byLaw 250) = (.ok (.payable (.ok 0) (.ok 1)),.ok (0,1),kept) ∧
+    lossOnlySnapshot 250 (.byLaw 250) = (.ok (.payable (.ok 0) (.ok 0)),.ok (0,0),closed .compensation) ∧
+    lossOnlySnapshot 0 (.byLaw 0) = (.ok (.payable (.ok 0) (.ok 0)),.ok (0,0),kept) :=
+  ⟨rfl,rfl,rfl⟩
+
+example :
+    lossOnlySnapshot 0 .full none 499 = (.ok (.payable (.ok 0) (.ok 1)),.ok (0,1),kept) ∧
+    lossOnlySnapshot 0 .full none 500 = (.ok (.payable (.ok 0) (.ok 0)),.ok (0,0),closed .compensation) :=
+  ⟨rfl,rfl⟩
+
+private def contractLimit (consumer : Bool) : LimitTerms String String :=
+  let no := ClaimTransfer.Statutory.Evidence.decided false (d 15)
+  let clause : CapClause String := ⟨"предел сторон",d 5,250,no,.decided consumer (d 15),no,no,none⟩
+  ⟨total.file.ref,some ⟨"законный предел",false,some 350⟩,some clause⟩
+
+example :
+    lossOnlySnapshot 250 .full (some (contractLimit false)) =
+      (.ok (.payable (.ok 0) (.ok 0)),.ok (0,0),closed .compensation) ∧
+    lossOnlySnapshot 250 .full (some (contractLimit true)) =
+      (.ok (.payable (.ok 0) (.ok 100)),.ok (0,100),kept) :=
+  ⟨rfl,rfl⟩
+
 -- Тот же покупатель вправе получить от того же продавца тот же станок
 -- после расчёта за непредоставление отдельной гарантии.
 example : guarantee.MayDemand (d 20) (d 30) sale.buyer sale.seller (.perform (.transferOwnership sale.item)) := by

@@ -142,6 +142,15 @@ example :
     snapshot (fromThirdPayment saleFile (third .authorized .governedByAgreement)) (t 9 18) =
       .ok (.noEvent,owner,4000,0,8000,0) := by repeat' first | apply And.intro | rfl
 
+/-- В том же журнале дарение или погашение собственного долга плательщика
+уменьшают остаток у продавца без перехода требования к плательщику. -/
+example :
+    owned (fromThirdPayment saleFile (third .authorized
+      ThirdPartyPayment.SarbashBasis.agreedGift.internal)) 9 = .ok (4000,0) ∧
+    owned (fromThirdPayment saleFile (third .authorized
+      ThirdPartyPayment.SarbashBasis.dischargesOwnDebt.internal)) 9 = .ok (4000,0) :=
+  ⟨rfl,rfl⟩
+
 private def forward (ds : List (Departure String)) (day := 9) : Except Problem (Option (Obligation String Nat)) := do
   let c ← insuredLease
   ({c with departures := ds} : C).turnover (t day 18) (t day 18) (fun _ n => n)

@@ -170,6 +170,13 @@ def Deal.scheduled [DecidableEq Key] (d : Deal Key Party Item) (r : Right Key Pa
     (reg : Register Key) (cut : Moment) : Except Problem (Option Moment) := do
   return (← d.releaseOn r.claim.id reg cut).map (later r.available)
 
+theorem Deal.scheduledByDate [DecidableEq Key] (d : Deal Key Party Item) (r : Right Key Party Item)
+    (reg : Register Key) (cut : Moment) (deadline : Option Moment) (ordinary : d.statute = none)
+    (rule : d.clock = (match deadline with | none => .onAvailability | some t => .notBefore t)) :
+    d.scheduled r reg cut = .ok (some (later r.available (later d.agreed (deadline.getD d.agreed)))) := by
+  cases deadline <;> simp_all [Deal.scheduled,Deal.releaseOn,Deal.clockRule,Clock.release,
+    Option.getD,bind,Except.bind,pure,Except.pure,Option.map,Id.run]
+
 theorem scheduledAfterAcquisition [DecidableEq Key] (d : Deal Key Party Item) (r : Right Key Party Item)
     (reg : Register Key) (cut stamp : Moment) (result : d.scheduled r reg cut = .ok (some stamp)) :
     stamp.before r.available = false := by

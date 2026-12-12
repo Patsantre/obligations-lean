@@ -238,7 +238,7 @@ private def State.registerDebt [DecidableEq Key] [DecidableEq Party] (s : State 
     throw .reconcilePayments
   return s.put {prior with debt := d, inPosition := prior.inPosition + shared}
 
-private def eligibleDebt [DecidableEq Key] [DecidableEq Party] (t : Terms Key Party) (d : Debt Key Party) : Bool :=
+def eligibleDebt [DecidableEq Key] [DecidableEq Party] (t : Terms Key Party) (d : Debt Key Party) : Bool :=
   d.debtor == t.giver && d.creditor == t.holder && d.asset == t.asset &&
     match d.asset,d.basis with
     | .individual _,_ | .money _,.delivery => false
@@ -255,11 +255,39 @@ def State.applyCredit [DecidableEq Key] [DecidableEq Party] (s : State Key Party
   let updated := s.put {debt with fromFund := debt.fromFund+draw.credited}
   return {updated with fund := s.fund.use (min maximum debt.remaining)}
 
+/-- Следующее распоряжение читает из журнала тот же счёт с увеличенной
+на фактическое списание графой исполнения из фонда. -/
+theorem creditLookup [DecidableEq Key] [DecidableEq Party] (s : State Key Party)
+    (t : Terms Key Party) (id : Key) (maximum : Nat) (d : DebtAccount Key Party)
+    (found : s.debts.lookup id = some d) (key : d.debt.id = id) :
+    (s.applyCredit t id maximum).debts.lookup id = some {d with fromFund := d.fromFund +
+      (if eligibleDebt t d.debt then min s.fund.held (min maximum d.remaining) else 0)} := by
+  cases h : eligibleDebt t d.debt <;> simp [State.applyCredit,State.put,found,key,h,Id.run,Security.draw]
+
 theorem otherAssetIsPreserved [DecidableEq Key] [DecidableEq Party] (s : State Key Party)
     (t : Terms Key Party) (id : Key) (maximum : Nat) (d : DebtAccount Key Party)
     (found : s.debts.lookup id = some d) (different : d.debt.asset ≠ t.asset) :
     s.applyCredit t id maximum = s := by
   simp [State.applyCredit,found,eligibleDebt,different,Id.run]
+
+/-- Один и тот же зачёт отражается в фонде и в требовании. Предпосылка
+о перекрытии означает, что исходный срез мог учесть только состоявшиеся
+платежи. Отложенные взносы остаются в полном остатке. -/
+theorem creditBalances [DecidableEq Key] [DecidableEq Party] (s : State Key Party)
+    (t : Terms Key Party) (id : Key) (maximum : Nat) (d : DebtAccount Key Party)
+    (found : s.debts.lookup id = some d) (key : d.debt.id = id)
+    (overlap : d.inPosition ≤ d.directlyPaid + d.fromFund + d.dischargedOtherwise) :
+    let next := s.applyCredit t id maximum
+    let used := if eligibleDebt t d.debt then min s.fund.held (min maximum d.remaining) else 0
+    ∃ updated, next.debts.lookup id = some updated ∧ updated.remaining + used = d.remaining ∧
+      updated.outstanding + used = d.outstanding ∧ next.fund.held + used = s.fund.held ∧
+      next.fund.used = s.fund.used + used ∧ next.refund t = s.refund t := by
+  cases eligible : eligibleDebt t d.debt with
+  | false => simp [State.applyCredit,found,eligible,Id.run]
+  | true =>
+    simp [State.applyCredit,found,eligible,State.put,Id.run,key,Fund.use,Security.draw,State.refund]
+    cases basis : d.debt.basis <;>
+      simp [DebtAccount.remaining,DebtAccount.outstanding,DebtAccount.sincePosition,basis] <;> omega
 
 private def triggered [DecidableEq Key] (facts : List Key) (r : Rule Key) : Bool :=
   facts.contains r.condition || r.alsoWhen.any facts.contains

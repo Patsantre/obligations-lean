@@ -37,7 +37,7 @@ private def absentCost : Entry String (Warranty.Loss String String) :=
   ⟨id,"проценты банку",t 10,⟨.absent,rub,t 11,620,120,0⟩⟩
 private def expenses := {(refund missing .absent) with losses := [absentCost,absentCost]}
 private def payback (key : String) (head : Warranty.Head String) (n : Nat) : Entry String (Warranty.Restored String String String) :=
-  ⟨id,key,t 14,⟨head,old,fund,rub,n⟩⟩
+  ⟨id,key,t 14,⟨head,old,fund,rub,n,none⟩⟩
 example :
     reasons (file sale) 8 = .ok (.reviewed,[],[]) ∧
     reasons {file sale with promisedUnits := some 9000} 20 = .ok (.reviewed,[],[]) ∧
@@ -53,6 +53,122 @@ example :
     quote missing {expenses with restored := [payback "в" .price 7001]} = .error .settlement ∧
     quote missing {expenses with assessment := some ⟨.absent,t 8,t 8,.attributed 7200⟩} = .error .allocation := by
   repeat' first | apply And.intro | rfl
+
+private def datedQuote (c : C) (d : D) (known : Moment) :=
+  (c.recovery d (t 22) known).map (fun r => (r.returnDue,r.lossDue))
+
+private def laterRow (r : Entry String (Warranty.Restored String String String)) :=
+  {r with event := {r.event with knownOn := some (t 25)}}
+
+private def laterPayments := [laterRow (payback "в" .price 2000),laterRow (payback "у" (.damage absentCost.id) 100)]
+private def conflictingCost := {absentCost with event := {absentCost.event with actual := 720,knownOn := t 25}}
+
+example :
+    let withPayments := {expenses with restored := laterPayments}
+    let withConflict := {expenses with losses := [absentCost,conflictingCost]}
+    datedQuote missing withPayments (t 25 17) = .ok (7000,500) ∧
+      datedQuote missing withPayments (t 25) = .ok (5000,400) ∧
+      datedQuote missing withConflict (t 25 17) = .ok (7000,500) ∧
+      datedQuote missing withConflict (t 25) = .error .settlement ∧
+      datedQuote (file quiet) withPayments (t 25 17) = .ok (0,0) ∧
+      datedQuote (file quiet) withPayments (t 25) = .error .settlement := by
+  exact ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩
+
+/-- Поздний документ подтверждает выплату или расход под тем же
+номером. Изменение суммы в таком документе оставляет конфликт. -/
+example :
+    let first := payback "в" .price 2000
+    let repeated := {expenses with
+      restored := [first,laterRow first]
+      losses := [absentCost,{absentCost with event := {absentCost.event with knownOn := t 25}}]}
+    let conflict := {expenses with restored := [first,laterRow (payback "в" .price 2100)]}
+    datedQuote missing repeated (t 25 17) = .ok (5000,500) ∧
+      datedQuote missing repeated (t 25) = .ok (5000,500) ∧
+      datedQuote missing conflict (t 25 17) = .ok (5000,500) ∧
+      datedQuote missing conflict (t 25) = .error .settlement := by
+  exact ⟨rfl,rfl,rfl,rfl⟩
+
+example :
+    let price := payback "возврат" .price 2000
+    let damages := payback "платёж" (.damage absentCost.id) 100
+    let another := {absentCost with id := "доставка",event := {absentCost.event with actual := 420}}
+    let repeatCost := {absentCost with event := {absentCost.event with knownOn := t 25}}
+    let archive := {expenses with
+      losses := [absentCost,another,repeatCost]
+      restored := [price,damages,laterRow price,laterRow damages]}
+    datedQuote missing archive (t 25 17) = .ok (5000,700) ∧
+      datedQuote missing archive (t 25) = .ok (5000,700) := by
+  exact ⟨rfl,rfl⟩
+
+private def twoCostPayments (lastPayment : Nat) :=
+  let another := {absentCost with id := "доставка",event := {absentCost.event with actual := 420}}
+  let first := payback "первый перевод" (.damage absentCost.id) 300
+  let second := payback "оплата доставки" (.damage another.id) 150
+  let finalPart := payback "остаток" (.damage absentCost.id) lastPayment
+  quote missing {expenses with losses := [absentCost,another],restored := [first,second,finalPart]}
+
+example : twoCostPayments 0 = .ok (7000,350) ∧ twoCostPayments 200 = .ok (7000,150) ∧
+    twoCostPayments 201 = .error .settlement := by
+  exact ⟨rfl,rfl,rfl⟩
+
+private def mixedPayments (reverse : Bool) :=
+  let another := {absentCost with id := "доставка",event := {absentCost.event with actual := 420}}
+  let p := payback "возврат" .price 2000
+  let a := payback "первый перевод" (.damage absentCost.id) 300
+  let b := payback "оплата доставки" (.damage another.id) 150
+  let rows := [a,p,b,laterRow a]
+  datedQuote missing {expenses with losses := [absentCost,another],restored := if reverse then rows.reverse else rows} (t 25)
+
+example : mixedPayments false = .ok (5000,350) ∧ mixedPayments true = .ok (5000,350) := by
+  exact ⟨rfl,rfl⟩
+
+example :
+    let a := payback "первый перевод" (.damage absentCost.id) 300
+    let b := payback "повторный перевод" (.damage absentCost.id) 201
+    let early := {b with time := t 9,event := {b.event with units := 1}}
+    quote missing {expenses with restored := [a,b]} = .error .settlement ∧
+      quote missing {expenses with restored := [b,a]} = .error .settlement ∧
+      quote missing {expenses with restored := [early,a]} = .error .settlement ∧
+      quote missing {expenses with restored := [a,early]} = .error .settlement := by
+  exact ⟨rfl,rfl,rfl,rfl⟩
+
+private def sharedRefund (first second : Nat) (known : Moment) (returned : Nat := 0) (reverse : Bool := false) :=
+  let cost := fun (id : String) amount stamp => {absentCost with
+    id
+    event := {absentCost.event with actual := 600, withoutBreach := 100, includedInRefund := amount, knownOn := stamp}}
+  let a := cost "перевозка" first (t 11)
+  let b := cost "хранение" second (t 25)
+  let d := {refund missing .absent (.attributed 700) with
+    losses := if reverse then [b,a,a] else [a,b,a], restored := [payback "возврат" .price returned]}
+  datedQuote missing d known
+
+example : sharedRefund 300 400 (t 25) = .ok (700,300) ∧
+    sharedRefund 301 400 (t 25 17) = .ok (700,199) ∧
+    sharedRefund 301 400 (t 25) = .error .allocation ∧
+    sharedRefund 200 501 (t 25) = .error .loss ∧
+    sharedRefund 300 400 (t 25) 600 = .ok (100,300) ∧
+    sharedRefund 300 400 (t 25) 600 true = .ok (100,300) ∧
+    sharedRefund 301 400 (t 25) 0 true = .error .allocation ∧
+    ({absentCost.event with includedInRefund := 5}).allocateRefund (some "EUR") 700 = .error .allocation := by
+  exact ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
+
+example :
+    let b := {expenses with restored := [payback "цена" .price 7000,payback "убытки" (.damage absentCost.id) 120]}
+    missing.recoveryDuties b (t 22) (t 25) = .ok (none,some ⟨old,fund,.perform (rub,380)⟩) ∧
+      missing.recoveryDuties {b with restored := payback "доплата" (.damage absentCost.id) 380 :: b.restored}
+        (t 22) (t 25) = .ok (none,none) ∧
+      missing.recoveryDuties {b with buyer := other} (t 22) (t 25) = .error .source := by
+  exact ⟨rfl,rfl,rfl⟩
+
+example :
+    let b := {expenses with restored := [payback "цена" .price 6500]}
+    let duty := fun n => some (Obligation.mk old fund (.perform (rub,n)))
+    missing.recoveryDuties b (t 22) (t 25) = .ok (duty 500,duty 500) ∧
+      missing.recoveryDuties {b with restored := payback "доплата" .price 100 :: b.restored}
+        (t 22) (t 25) = .ok (duty 400,duty 500) ∧
+      missing.recoveryDuties {b with restored := payback "доплата" (.damage absentCost.id) 100 :: b.restored}
+        (t 22) (t 25) = .ok (duty 500,duty 400) := by
+  exact ⟨rfl,rfl,rfl⟩
 
 private def defect := Warranty.Reason.invalid "порок первоначальной сделки"
 private def event (why : Warranty.Reason String) (occurred shown : Nat) : Warranty.Evidence String :=

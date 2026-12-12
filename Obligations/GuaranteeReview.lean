@@ -180,6 +180,21 @@ def schedule [DecidableEq Key] [DecidableEq Party] (f : Variation.File Key Party
   | .unknown => return .receiptUnproved
   | .atTime t => return .running t (← reviewWindow g.reviewDays f.caseData.calendar t)
 
+/-- Полученное требование без отдельных относящихся к нему конвертов:
+период начинается от получения основного пакета, независимо от того,
+устранены ли все недостатки содержания. -/
+theorem schedule_received_packet [DecidableEq Key] [DecidableEq Party] (f : Variation.File Key Party)
+    (id : Key) (asOf received : Moment) (raw : Filing Key Party) (g : Terms Key Party)
+    (selected : f.caseData.filing f.original.id id (some (.atMoment asOf)) = .ok raw)
+    (terms : f.originalTerms = .ok g) (address : raw.main.toParty = g.guarantor)
+    (arrived : raw.requestArrival (.atMoment asOf) = .ok (.atTime received))
+    (alone : raw.additions.filter raw.related = []) :
+    schedule f id asOf = (reviewWindow g.reviewDays f.caseData.calendar received).map (Schedule.running received) := by
+  have self : received.before received = false := by simp [Surety.Moment.before]
+  cases w : reviewWindow g.reviewDays f.caseData.calendar received <;>
+    simp [schedule,readFiling,bundleAt,selected,terms,address,arrived,alone,bothArrived,self,
+      bind,Except.bind,pure,Except.pure,Except.mapError,Except.map,w]
+
 inductive Decision where | recognized | declined deriving DecidableEq
 structure Entry (Key Party : Type) where
   guarantee : Key

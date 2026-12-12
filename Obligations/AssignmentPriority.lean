@@ -121,6 +121,20 @@ structure Risk (Key Party : Type) where
   recipientBears : Bool
   deriving DecidableEq
 
+/-- Распределение риска после установления очередности уступок и проверки платежа. -/
+def Order.paymentRisk [DecidableEq Key] [DecidableEq Party] (order : Order Key Party)
+    (right : Key) (assignor : Party) (p : Payment Party Item) (paidOn : Moment)
+    (facts : List (Knowledge Key Party)) (knowledgeCompleteThrough asOf : Moment) :
+    Except Problem (Option (Risk Key Party)) := do
+  let some first := order.first | return none
+  if p.recipient == first.recipient || !order.laterGrants.any (fun g => g.recipient == p.recipient) then return none
+  if knowledgeCompleteThrough.before paidOn then throw .knowledge
+  let relevant := facts.filter (fun k => k.right == right && k.firstDeal == first.deal && !asOf.before k.provedOn &&
+    (k.actor == assignor || k.actor == p.recipient))
+  if relevant.any (fun k => k.fromTime.before first.time || k.provedOn.before k.fromTime) then throw .knowledge
+  let knew := fun party => relevant.any (fun k => k.actor == party && !paidOn.before k.fromTime)
+  return some ⟨first,p.recipient,p.quantity,knew assignor,knew p.recipient⟩
+
 /-- Отрицательный результат по осведомлённости предполагает полный набор
 установленных фактов. Сумма платежа сама по себе не определяет размер убытков. -/
 def Race.riskAt [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (race : Race Key Party Item)
@@ -137,14 +151,7 @@ def Race.riskAt [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (race :
   if p.payer != c.debtor || p.item != c.item then throw .receipt
   if p.quantity == 0 || p.representsHolder then return none
   let order ← race.atTime row.time asOf
-  let some first := order.first | return none
-  if p.recipient == first.recipient || !order.laterGrants.any (fun g => g.recipient == p.recipient) then return none
-  if knowledgeCompleteThrough.before row.time then throw .knowledge
-  let relevant := facts.filter (fun k => k.right == c.id && k.firstDeal == first.deal && !asOf.before k.provedOn &&
-    (k.actor == c.creditor || k.actor == p.recipient))
-  if relevant.any (fun k => k.fromTime.before first.time || k.provedOn.before k.fromTime) then throw .knowledge
-  let knew := fun party => relevant.any (fun k => k.actor == party && !row.time.before k.fromTime)
-  return some ⟨first,p.recipient,p.quantity,knew c.creditor,knew p.recipient⟩
+  order.paymentRisk c.id c.creditor p row.time facts knowledgeCompleteThrough asOf
 
 inductive Protection where
   /-- Установлена добросовестная опора должника на письмо цедента; доставка проверяется по журналу. -/

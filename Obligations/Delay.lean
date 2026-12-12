@@ -244,9 +244,55 @@ private def creditedParts [DecidableEq Key] [DecidableEq Party] (c : Case Key Pa
     credited := applied ++ credited
   return credited
 
-def Case.position [DecidableEq Key] [DecidableEq Party] (c : Case Key Party)
+def Case.confirmedAt (c : Case Key Party) (cut seen : Moment) (side : Side)
+    (e : EndOfPerformance Key Party) : Prop :=
+  e.ref = c.schedule.ref ∧ side.reached cut e.when = true ∧ e.established.atTime seen = some true
+
+def Case.classifyEnds [DecidableEq Key] [DecidableEq Party] (c : Case Key Party)
+    (cut seen : Moment) (side : Side) :
+    (todo confirmed uncertain : List (EndOfPerformance Key Party)) →
+    (∀ e ∈ c.ends, c.confirmedAt cut seen side e → e ∈ todo ∨ e ∈ confirmed) →
+    Except (Issue Key) {lists : List (EndOfPerformance Key Party) × List (EndOfPerformance Key Party) //
+      ∀ e ∈ c.ends, c.confirmedAt cut seen side e → e ∈ lists.1}
+  | [],confirmed,uncertain,all => .ok ⟨(confirmed,uncertain),fun e mem yes => by simpa using all e mem yes⟩
+  | e :: tail,confirmed,uncertain,all => do
+    have advance (skip : ¬ c.confirmedAt cut seen side e) :
+        ∀ x ∈ c.ends, c.confirmedAt cut seen side x → x ∈ tail ∨ x ∈ confirmed := by
+      intro x mem yes
+      rcases all x mem yes with next | old
+      · rcases List.mem_cons.mp next with rfl | rest
+        · exact False.elim (skip yes)
+        · exact .inl rest
+      · exact .inr old
+    if skipped : e.ref != c.schedule.ref || !side.reached cut e.when then
+      return ← c.classifyEnds cut seen side tail confirmed uncertain (advance (by
+        intro h; simp [h.1,h.2.1] at skipped))
+    if e.part.hi < e.part.lo || e.part.hi > c.schedule.units then throw .scope
+    if c.ends.any (fun y => y.ref == e.ref && y.id == e.id && side.reached cut y.when && y != e) then
+      throw (.conflictingEntry e.id)
+    match known : e.established.atTime seen with
+    | some true =>
+      c.classifyEnds cut seen side tail (e :: confirmed) uncertain (by
+        intro x mem yes
+        rcases all x mem yes with next | old
+        · rcases List.mem_cons.mp next with rfl | rest
+          · exact .inr (.head _)
+          · exact .inl rest
+        · exact .inr (List.mem_cons_of_mem _ old))
+    | some false => c.classifyEnds cut seen side tail confirmed uncertain (advance (by
+        intro h; rw [h.2.2] at known; contradiction))
+    | none => c.classifyEnds cut seen side tail confirmed (e :: uncertain) (advance (by
+        intro h; rw [h.2.2] at known; contradiction))
+
+def Case.Accounted (c : Case Key Party) (part : Portion) (cut seen : Moment) (side : Side) (v : Position) : Prop :=
+  ∃ stock : Portion, ∃ ended : List Portion, part.lo ≤ stock.lo ∧ stock.hi ≤ part.hi ∧
+    v.outstanding = stock.hi-stock.lo-stock.covered ended ∧
+    ∀ e ∈ c.ends, c.confirmedAt cut seen side e → e.part ∈ ended
+
+def Case.accountedPosition [DecidableEq Key] [DecidableEq Party] (c : Case Key Party)
     (part : Portion) (cut asOf : Moment) (side := Side.atEvent)
-    (includeRestorable := false) : Except (Issue Key) Position := do
+    (includeRestorable := false) : Except (Issue Key) {v : Position // v.outstanding ≤ part.hi - part.lo ∧
+      c.Accounted part cut asOf side v} := do
   let b := c.schedule
   if asOf.before cut then throw .chronology
   if b.completeThrough.before cut then throw .incomplete
@@ -256,18 +302,11 @@ def Case.position [DecidableEq Key] [DecidableEq Party] (c : Case Key Party)
   let (allUnits,dueUnits) := basis.portions side cut
   let stock := intersect part allUnits
   let due := intersect part dueUnits
-  let mut confirmed := []
-  let mut uncertainEnds := []
-  for e in c.ends do
-    if e.ref != b.ref || !side.reached cut e.when then continue
-    if e.part.hi < e.part.lo || e.part.hi > b.units then throw .scope
-    if c.ends.any (fun y => y.ref == e.ref && y.id == e.id && side.reached cut y.when && y != e) then
-      throw (.conflictingEntry e.id)
-    match e.established.atTime asOf with
-    | some true => confirmed := e :: confirmed
-    | some false => pure ()
-    | none => uncertainEnds := e :: uncertainEnds
-  let mut ended := confirmed.map (·.part)
+  let lists ← c.classifyEnds cut asOf side c.ends [] [] (fun _ mem _ => .inl mem)
+  let confirmed := lists.val.1
+  let uncertainEnds := lists.val.2
+  let mut parts : {xs : List Portion // ∀ e ∈ c.ends, c.confirmedAt cut asOf side e → e.part ∈ xs} :=
+    ⟨confirmed.map (·.part),fun e mem yes => List.mem_map.mpr ⟨e,lists.property e mem yes,rfl⟩⟩
   if hasWindows then
     for w in c.interruptions do
       if w.part.hi < w.part.lo || w.part.hi > b.units || w.starts.before b.opens ||
@@ -286,23 +325,26 @@ def Case.position [DecidableEq Key] [DecidableEq Party] (c : Case Key Party)
     -- и поставки по-прежнему распределяются с учётом запретов на их даты.
     let unavailable := (c.interruptions.filter (fun w =>
       w.active cut side && (!includeRestorable || w.revivalExcluded))).map (·.part)
-    ended := ended ++ unavailable ++ (← creditedParts c confirmed cut side .beforeEvent)
+    let payments ← creditedParts c confirmed cut side .beforeEvent
+    parts := ⟨parts.val ++ unavailable ++ payments,fun e mem yes =>
+      List.mem_append_of_mem_left _ (List.mem_append_of_mem_left _ (parts.property e mem yes))⟩
     let possible := confirmed ++ uncertainEnds
     let upper := possible.map (·.part) ++ unavailable ++ (← creditedParts c possible cut side .atEvent)
     let regions := c.barriers.filter (·.ref == b.ref)
     for region in [stock,due] ++ regions.bind (fun x => [intersect stock x.part,intersect due x.part]) do
-      if region.covered upper != region.covered ended then
+      if region.covered upper != region.covered parts.val then
         if let e :: _ := uncertainEnds then throw (.factNeeded e.id)
         throw .chronology
   else if !(confirmed.isEmpty && uncertainEnds.isEmpty) then
     let low := frontier c confirmed side cut false
-    ended := ⟨0,low⟩ :: ended
+    parts := ⟨⟨0,low⟩ :: parts.val,fun e mem yes => List.mem_cons_of_mem _ (parts.property e mem yes)⟩
     let possible := confirmed ++ uncertainEnds
     let high := frontier c possible side cut true
     let upper := (⟨0,high⟩ : Portion) :: possible.map (·.part)
-    if stock.covered upper != stock.covered ended then
+    if stock.covered upper != stock.covered parts.val then
       if let e :: _ := uncertainEnds then throw (.factNeeded e.id)
       throw .chronology
+  let ended := parts.val
   let remaining := fun (p : Portion) => size p-p.covered ended
   let covered := fun (p : Portion) (xs : List Portion) => p.covered (ended ++ xs) - p.covered ended
   let mut credit := []
@@ -322,10 +364,37 @@ def Case.position [DecidableEq Key] [DecidableEq Party] (c : Case Key Party)
     let prevented := together [status,x.preventsPerformance.atTime asOf]
     if prevented == some true then stopped := x.part :: stopped
     if prevented != some false then maybeStopped := x.part :: maybeStopped
-  return ⟨remaining stock,remaining due,⟨covered stock credit,covered stock maybeCredit⟩,
-    ⟨covered due credit,covered due maybeCredit⟩,⟨remaining due-covered due maybeStopped,remaining due-covered due stopped⟩⟩
+  have within : remaining stock ≤ part.hi - part.lo := by
+    dsimp [remaining,stock,size,intersect]
+    omega
+  return ⟨⟨remaining stock,remaining due,⟨covered stock credit,covered stock maybeCredit⟩,
+    ⟨covered due credit,covered due maybeCredit⟩,⟨remaining due-covered due maybeStopped,remaining due-covered due stopped⟩⟩,within,stock,ended,Nat.le_max_left _ _,Nat.min_le_left _ _,rfl,parts.property⟩
+
+def Case.boundedPosition [DecidableEq Key] [DecidableEq Party] (c : Case Key Party)
+    (part : Portion) (cut asOf : Moment) (side := Side.atEvent)
+    (includeRestorable := false) : Except (Issue Key) {v : Position // v.outstanding ≤ part.hi - part.lo} :=
+  (c.accountedPosition part cut asOf side includeRestorable).map (fun v => ⟨v.val,v.property.1⟩)
+
+def Case.position [DecidableEq Key] [DecidableEq Party] (c : Case Key Party)
+    (part : Portion) (cut asOf : Moment) (side := Side.atEvent)
+    (includeRestorable := false) : Except (Issue Key) Position :=
+  (c.boundedPosition part cut asOf side includeRestorable).map Subtype.val
 
 def Case.whole (c : Case Key Party) : Portion := ⟨0,c.schedule.units⟩
+
+/-- В каждом участке открытым остаётся правый конец установленной длины. -/
+def liveSuffixes (read : Portion → Except E Nat) : List Portion → List Portion → Except E (List Portion)
+  | [],acc => .ok acc
+  | q :: qs,acc => do
+    let n ← read q
+    let next := if n > 0 then orderedInsert (fun x y => x.lo < y.lo) ⟨q.hi-n,q.hi⟩ acc else acc
+    liveSuffixes read qs next
+
+def mergeAdjacent : List Portion → List Portion → List Portion
+  | [],acc => acc.reverse
+  | q :: qs,acc => match acc with
+    | [] => mergeAdjacent qs [q]
+    | h :: tail => mergeAdjacent qs (if h.hi == q.lo then ⟨h.lo,q.hi⟩ :: tail else q :: acc)
 
 /-- Точные непогашенные части, в порядке от старшей к младшей. Между
 границами адресных прекращений платёж из графика погашает начальный отрезок.
@@ -335,16 +404,9 @@ def Case.openParts [DecidableEq Key] [DecidableEq Party] (c : Case Key Party) (p
   let _ ← c.position p cut asOf side includeRestorable
   let cuts := (c.ends.filter (fun e => e.ref == c.schedule.ref && side.reached cut e.when)).map (·.part) ++
     c.interruptions.map (·.part)
-  let mut live := []
-  for q in p.pieces cuts (fun _ => true) do
-    let n := (← c.position q cut asOf side includeRestorable).outstanding
-    if n > 0 then live := orderedInsert (fun x y => x.lo < y.lo) ⟨q.hi-n,q.hi⟩ live
-  let mut merged : List Portion := []
-  for q in live do
-    match merged with
-    | h :: tail => if h.hi == q.lo then merged := ⟨h.lo,q.hi⟩ :: tail else merged := q :: merged
-    | [] => merged := [q]
-  return merged.reverse
+  let live ← liveSuffixes (fun q => (c.position q cut asOf side includeRestorable).map Position.outstanding)
+    (p.pieces cuts (fun _ => true)) []
+  return mergeAdjacent live []
 
 theorem unableDespiteCreditor [DecidableEq Party] (b : Barrier Key Party) (side : Side)
     (cut known : Moment) (unable : b.otherwiseAble.atTime known = some false) :

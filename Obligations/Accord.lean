@@ -216,21 +216,25 @@ def Agreement.bookAt [DecidableEq Key] [DecidableEq Party] (a : Agreement Key Pa
 /-- Для любой действительной истории одно соглашение сохраняет все записи
 о прекращении и исполнении. Момент последней проверенной операции ограничен
 датой запроса. Измениться может право требовать исходное исполнение. -/
-theorem signatureAlone [DecidableEq Key] [DecidableEq Party] (a : Agreement Key Party)
+theorem signatureSnapshot [DecidableEq Key] [DecidableEq Party] (a : Agreement Key Party)
     (b after : Book Key Party) (cut asOf : Moment) (read : a.bookAt b none cut asOf = .ok after) :
-    after.pacts = b.pacts ∧ after.records = b.records ∧ after.proofs = b.proofs := by
+    after = b.throughDate cut := by
   by_cases future : asOf.before cut = true
   · simp [Agreement.bookAt,future,bind,Except.bind,throw,MonadExceptOf.throw] at read
   · by_cases before : cut.before a.signed = true
     · simp [Agreement.bookAt,future,before,pure,Except.pure,bind,Except.bind] at read
-      subst after
-      exact ⟨rfl,rfl,rfl⟩
+      exact read.symm
     · cases valid : a.validate b asOf with
       | error err => simp [Agreement.bookAt,future,before,valid,pure,Except.pure,bind,Except.bind] at read
       | ok v =>
         simp [Agreement.bookAt,future,before,valid,bind,Except.bind,pure,Except.pure] at read
-        subst after
-        exact ⟨rfl,rfl,rfl⟩
+        exact read.symm
+
+theorem signatureAlone [DecidableEq Key] [DecidableEq Party] (a : Agreement Key Party)
+    (b after : Book Key Party) (cut asOf : Moment) (read : a.bookAt b none cut asOf = .ok after) :
+    after.pacts = b.pacts ∧ after.records = b.records ∧ after.proofs = b.proofs := by
+  rw [signatureSnapshot a b after cut asOf read]
+  exact ⟨rfl,rfl,rfl⟩
 
 def Agreement.history [DecidableEq Key] [DecidableEq Party] (a : Agreement Key Party) (b : Book Key Party)
     (x : Option (Transfer Key Party)) (target : Target Key Party) (cut asOf : Moment) :

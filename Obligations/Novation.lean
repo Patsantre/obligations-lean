@@ -123,49 +123,37 @@ theorem thirdPartyWithoutConsent [DecidableEq Party] (a : Deed Party) (s : Secur
   cases keep : s.retainedByParties <;>
     simp [Deed.continues,keep,third,absent,Discharge.anyOf] <;> rfl
 
-/-- Ключ и объём каждой исходной обязанности должны соответствовать праву
-указанного кредитора на дату соглашения. В исходную книгу можно передать уже проведённые по
-новой обязанности платежи и документы, привязанные к её собственному ключу.
-Для иной даты доказательств снова используют исходную историю. -/
-def Deed.apply [DecidableEq Party] (a : Deed Party) (base : Book String Party) (cut asOf : Moment) :
-    Except (Damages.Issue String) (Result Party) := do
-  if asOf.before cut then throw .chronology
-  let done := fun status => Result.mk a cut asOf status (base.throughDate cut) [] []
-  if cut.before a.signed then return done .beforeAgreement
-  let votes := Delay.together [a.debtorAssented.atTime asOf,a.creditorAssented.atTime asOf]
-  if votes == some false then return done .ineffective
-  if votes.isNone then throw (.factNeeded a.id)
-  match a.intent with
-  | .parallel => return done .independent
-  | .amend => return done .amendment
-  | .doubtWithAccord => return done .accord
-  | .replace => pure ()
-  let origins := a.originals.eraseDups
-  let keys := origins.map Old.target
-  let fresh := a.replacement
-  if keys.isEmpty || keys.eraseDups.length != keys.length || a.debtor == a.creditor ||
-      fresh.target.debtor != a.debtor || fresh.target.creditor != a.creditor ||
-      keys.any (fun k => k.debtor != a.debtor || k.creditor != a.creditor) then throw .scope
-  if origins.all (·.terms == fresh.terms) then return done .amendment
-  let binding := Delay.together [a.form.atTime asOf,a.essentialTerms.atTime asOf,a.permittedByLawAndNature.atTime asOf]
-  if binding == some false then return done .ineffective
-  if binding.isNone then throw (.factNeeded a.id)
-  if fresh.units == 0 || keys.contains fresh.target || fresh.firstLate.before a.signed then throw .scope
-  let mut legs := origins.map (fun x => Discharge.Leg.mk x.target x.extent none)
-  let mut ended := []
-  for x in origins do
-    let d ← base.findDuty x.target
-    let history ← base.history x.target a.signed asOf
-    let part ← d.range x.extent
-    let atSign ← history.position part a.signed asOf
-    let prior ← history.position part a.signed asOf .beforeEvent
-    if prior.outstanding != atSign.outstanding && a.signed != d.case.schedule.opens then throw .chronology
-    ended := (x.target,atSign.outstanding) :: ended
-  if ended.all (·.2 == 0) then return done .noOldDebt
-  -- При отпадении только части составного основания нужна квалификация
-  -- действия соглашения в остающейся части.
-  if ended.any (·.2 == 0) then throw (.factNeeded a.id)
-  if base.duties.any (·.target == fresh.target) || base.pacts.any (·.id == a.id) then throw (.conflictingEntry a.id)
+def Deed.CarriedExactly [DecidableEq Party] (a : Deed Party) (asOf : Moment)
+    (source carried : List (Security Party)) : Prop :=
+  ∀ s, s ∈ carried ↔ s ∈ source ∧ a.continues s asOf = .ok true
+
+private def Deed.carry [DecidableEq Party] (a : Deed Party) (asOf : Moment)
+    (origins : List (Old Party)) : (xs : List (Security Party)) →
+    Except (Damages.Issue String) {ys // a.CarriedExactly asOf xs ys}
+  | [] => .ok ⟨[],by intro s; simp⟩
+  | s :: xs => do
+    if !origins.any (fun o => o.target == s.forDebt && o.extent == s.forExtent) ||
+        s.provider == a.creditor then throw .scope
+    match h : a.continues s asOf with
+    | .error e => throw e
+    | .ok keep =>
+      let ys ← a.carry asOf origins xs
+      return ⟨if keep then s :: ys.val else ys.val,by
+        intro z
+        by_cases eq : z = s
+        · subst z
+          cases keep <;> simp [ys.property s,h]
+        · cases keep <;> simp [List.mem_cons,eq,ys.property z]⟩
+
+def Deed.Certified [DecidableEq Party] (a : Deed Party) (cut asOf : Moment) (r : Result Party) :=
+  r.deed = a ∧ r.cut = cut ∧ r.asOf = asOf ∧
+  (r.status = .replaced → a.CarriedExactly asOf a.securities.eraseDups r.carried)
+
+private def Deed.finish [DecidableEq Party] (a : Deed Party) (base : Book String Party) (cut asOf : Moment)
+    (origins : List (Old Party)) (keys : List (Target String Party)) (fresh : Replacement Party)
+    (originalLegs : List (Discharge.Leg String Party)) (ended : List (Target String Party × Nat)) :
+    Except (Damages.Issue String) {r // a.Certified cut asOf r} := do
+  let mut legs := originalLegs
   let accrued := a.accrued.eraseDups
   let claims := accrued.map Accrued.target
   if claims.eraseDups.length != claims.length then throw .scope
@@ -178,19 +166,77 @@ def Deed.apply [DecidableEq Party] (a : Deed Party) (base : Book String Party) (
     if !x.keep then legs := ⟨x.target,.whole,none⟩ :: legs
   let securities := a.securities.eraseDups
   if (securities.map Security.id).eraseDups.length != securities.length then throw .scope
-  let mut carried := []
-  for s in securities do
-    if !origins.any (fun o => o.target == s.forDebt && o.extent == s.forExtent) ||
-        s.provider == a.creditor then throw .scope
-    if ← a.continues s asOf then carried := s :: carried
+  let carried ← a.carry asOf origins securities
   let pact : Discharge.Pact String Party := {
     id := a.id,left := a.debtor,right := a.creditor,effective := a.signed,legs := legs,
     leftAssented := a.debtorAssented,rightAssented := a.creditorAssented,
     lawful := a.permittedByLawAndNature,consistentWithNature := a.essentialTerms}
   pact.validate base
   let book := base.throughDate cut
-  return {deed := a,cut,asOf,status := .replaced,ended := ended.reverse,carried := carried.reverse,
-          book := {book with duties := fresh.duty a.signed cut :: book.duties,pacts := pact :: book.pacts}}
+  return ⟨{deed := a,cut,asOf,status := .replaced,ended := ended.reverse,carried := carried.val,
+           book := {book with duties := fresh.duty a.signed cut :: book.duties,pacts := pact :: book.pacts}},
+          rfl,rfl,rfl,fun _ => carried.property⟩
+
+/-- Ключ и объём каждой исходной обязанности должны соответствовать праву
+указанного кредитора на дату соглашения. В исходную книгу можно передать уже проведённые по
+новой обязанности платежи и документы, привязанные к её собственному ключу.
+Для иной даты доказательств снова используют исходную историю. -/
+private def Deed.checked [DecidableEq Party] (a : Deed Party) (base : Book String Party) (cut asOf : Moment) :
+    Except (Damages.Issue String) {r // a.Certified cut asOf r} := do
+  if asOf.before cut then throw .chronology
+  let done := fun (status : Status) (h : status ≠ .replaced) =>
+    (⟨Result.mk a cut asOf status (base.throughDate cut) [] [],rfl,rfl,rfl,
+      fun e => False.elim (h e)⟩ : {r // a.Certified cut asOf r})
+  if cut.before a.signed then return done .beforeAgreement (by decide)
+  let votes := Delay.together [a.debtorAssented.atTime asOf,a.creditorAssented.atTime asOf]
+  if votes == some false then return done .ineffective (by decide)
+  if votes.isNone then throw (.factNeeded a.id)
+  match a.intent with
+  | .parallel => return done .independent (by decide)
+  | .amend => return done .amendment (by decide)
+  | .doubtWithAccord => return done .accord (by decide)
+  | .replace => pure ()
+  let origins := a.originals.eraseDups
+  let keys := origins.map Old.target
+  let fresh := a.replacement
+  if keys.isEmpty || keys.eraseDups.length != keys.length || a.debtor == a.creditor ||
+      fresh.target.debtor != a.debtor || fresh.target.creditor != a.creditor ||
+      keys.any (fun k => k.debtor != a.debtor || k.creditor != a.creditor) then throw .scope
+  if origins.all (·.terms == fresh.terms) then return done .amendment (by decide)
+  let binding := Delay.together [a.form.atTime asOf,a.essentialTerms.atTime asOf,a.permittedByLawAndNature.atTime asOf]
+  if binding == some false then return done .ineffective (by decide)
+  if binding.isNone then throw (.factNeeded a.id)
+  if fresh.units == 0 || keys.contains fresh.target || fresh.firstLate.before a.signed then throw .scope
+  let legs := origins.map (fun x => Discharge.Leg.mk x.target x.extent none)
+  let mut ended := []
+  for x in origins do
+    let d ← base.findDuty x.target
+    let history ← base.history x.target a.signed asOf
+    let part ← d.range x.extent
+    let atSign ← history.position part a.signed asOf
+    let prior ← history.position part a.signed asOf .beforeEvent
+    if prior.outstanding != atSign.outstanding && a.signed != d.case.schedule.opens then throw .chronology
+    ended := (x.target,atSign.outstanding) :: ended
+  if ended.all (·.2 == 0) then return done .noOldDebt (by decide)
+  -- При отпадении только части составного основания нужна квалификация
+  -- действия соглашения в остающейся части.
+  if ended.any (·.2 == 0) then throw (.factNeeded a.id)
+  if base.duties.any (·.target == fresh.target) || base.pacts.any (·.id == a.id) then throw (.conflictingEntry a.id)
+  a.finish base cut asOf origins keys fresh legs ended
+
+def Deed.apply [DecidableEq Party] (a : Deed Party) (base : Book String Party) (cut asOf : Moment) :
+    Except (Damages.Issue String) (Result Party) :=
+  (a.checked base cut asOf).map Subtype.val
+
+theorem Deed.apply_certified [DecidableEq Party] (a : Deed Party) (base : Book String Party)
+    (cut asOf : Moment) (r : Result Party) (run : a.apply base cut asOf = .ok r) :
+    a.Certified cut asOf r := by
+  cases h : a.checked base cut asOf with
+  | error e => simp [Deed.apply,h,Except.map] at run
+  | ok x =>
+    simp [Deed.apply,h,Except.map] at run
+    subst r
+    exact x.property
 
 private def Deed.targets (a : Deed Party) :=
   a.replacement.target :: a.originals.map Old.target ++ a.accrued.map Accrued.target

@@ -166,6 +166,27 @@ def RecoveryFile.againstDebtor [DecidableEq Id] [DecidableEq Party] (f : Recover
         pure (f.unreimbursed day + added + otherNetLoss)
   return Money.paymentDuty f.loan.debtor f.terms.surety (fun n => n) amount
 
+/-- Расчёт по исходным условиям без дополнительных начислений и убытков. -/
+theorem RecoveryFile.principalAgainstDebtor [DecidableEq Id] [DecidableEq Party]
+    (f : RecoveryFile Id Party) (day payableFrom : Nat)
+    (valid : f.terms.check = .ok ())
+    (selected : f.terms.selects f.loan.id f.loan.debtor f.loan.creditor = true) :
+    f.againstDebtor day payableFrom (.originalTerms 0) =
+      .ok (Money.paymentDuty f.loan.debtor f.terms.surety id
+        (if payableFrom ≤ day then f.unreimbursed day else 0)) := by
+  have check : f.check = .ok () := by
+    simp [RecoveryFile.check,valid,selected,Except.mapError]
+  by_cases paid : f.paid day = 0
+  · simp [RecoveryFile.againstDebtor,check,paid,RecoveryFile.unreimbursed,Money.paymentDuty]
+    rfl
+  · by_cases due : payableFrom ≤ day
+    · have h : ¬ day < payableFrom := by omega
+      simp [RecoveryFile.againstDebtor,check,paid,h,due,RecoveryFile.additional]
+      rfl
+    · have h : day < payableFrom := by omega
+      simp [RecoveryFile.againstDebtor,check,paid,h,due]
+      rfl
+
 /-- Один принявший наследство наследник, один сохранившийся денежный долг.
 Лимит — стоимость перешедшего ему имущества при открытии наследства,
 уменьшенная на уже использованную по долгам наследодателя часть. -/

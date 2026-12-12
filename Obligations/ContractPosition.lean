@@ -48,7 +48,7 @@ private def Case.creditPosition [DecidableEq Key] [DecidableEq Party] [Decidable
   return ⟨claim.id,claim.item,if s.remaining == 0 then none else some holder,s.remaining,s.discharged,
     s.toForward,(if holder == claim.debtor then none else claim.duty holder due Prod.mk),s.byIdentity⟩
 
-private def Case.debtAt [DecidableEq Key] (c : Case Key Party Item) (d : Decision Key)
+def Case.debtAt [DecidableEq Key] (c : Case Key Party Item) (d : Decision Key)
     (x : Duty Key Party Item) (stamp : Moment) : DebtAssumption.Decision := Id.run do
   let old : DebtAssumption.Decision := {finding := .notYetEffective}
   let some start := d.disposition | return old

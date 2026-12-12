@@ -139,6 +139,23 @@ def File.assessThrough [DecidableEq Key] [DecidableEq Party] (f : File Key Party
   let rows := f.issued (← f.book issuedThrough)
   f.qualify (rows.foldl (fun n r => n + r.amount) 0) knownAt
 
+/-- При фиксированном журнале позднейшая оценка доказательств может
+изменить квалификацию всей выданной суммы. Для платежа в счёт цены
+презумпция аванса действует при любой положительной сумме. -/
+theorem File.priceAssessment [DecidableEq Key] [DecidableEq Party] (f : File Key Party)
+    (issued known : Moment) (rows : List (Payment Key Party)) (paid : Nat)
+    (ordered : known.before issued = false) (book : f.book issued = .ok rows)
+    (sum : (f.issued rows).foldl (fun n r => n + r.amount) 0 = paid)
+    (parties : f.giver ≠ f.taker) (purpose : f.purpose = .price) :
+    let secured := paid != 0 && f.evidence.meaningAt known == .earnest
+    f.assessThrough issued known = .ok
+      ⟨if paid = 0 then .noPayment else if secured then .earnest else .advance,
+       paid,f.evidence.writtenAt known,if secured then some f.contract else none,
+       if secured then some ⟨f.contract,f.giver,f.taker,.price,.both⟩ else none⟩ := by
+  by_cases zero : paid = 0 <;> cases meaning : f.evidence.meaningAt known <;>
+    simp [File.assessThrough,File.qualify,ordered,book,sum,parties,purpose,classify,zero,meaning,
+      bind,Except.bind,pure,Except.pure] <;> rfl
+
 def File.assess [DecidableEq Key] [DecidableEq Party] (f : File Key Party) (now : Moment) :=
   f.assessThrough now now
 

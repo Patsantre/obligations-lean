@@ -56,6 +56,73 @@ example :
     assess {roster with claims := [moneyChoice a,b]} = .ok .damagesChosen := by
   repeat' first | apply And.intro | rfl
 
+/-- Волеизъявление датировано днём 18, подтверждение доступно в день 25.
+Дата оценки остаётся одной и той же для обоих покупателей. -/
+example :
+    let chosen := {a with damagesInstead := some ⟨buyerA,d 18,yes 25⟩}
+    let r := {roster with claims := [chosen,b]}
+    let amount := fun (c : C) seen =>
+      (r.money c.matter.file.ref (d 20) (d seen) Prod.mk).map (fun award => award.damages)
+    r.assess a.matter.file.ref give (d 20) (d 24) = .error (.proof "передача") ∧
+    amount a 24 = .error (.proof "передача") ∧
+    r.assess a.matter.file.ref give (d 20) (d 25) = .ok .damagesChosen ∧
+    amount a 25 = .ok 4900 ∧
+    r.assess b.matter.file.ref give (d 20) (d 25) = .ok (.preferred none) ∧
+    amount b 24 = .ok 900 ∧ amount b 25 = .ok 900 := by
+  intro chosen r amount
+  have selected := r.elected_value chosen give (.transferOwnership item) (d 20) (d 25) (d 18) (d 25) Prod.mk
+    rfl rfl rfl rfl rfl rfl rfl rfl rfl ⟨rfl,rfl⟩ rfl rfl rfl rfl (by decide)
+    rfl rfl rfl rfl rfl rfl rfl rfl
+  have independent := r.money_without_value b (d 20) (d 25) Prod.mk
+    rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  refine ⟨rfl,rfl,selected.1,?_,rfl,rfl,?_⟩
+  · change (r.money chosen.matter.file.ref (d 20) (d 25) Prod.mk).map (fun award => award.damages) = _
+    rw [selected.2.2]
+    rfl
+  · change (r.money b.matter.file.ref (d 20) (d 25) Prod.mk).map (fun award => award.damages) = _
+    rw [independent]
+    rfl
+
+-- Два одновременных подтверждённых иска оставляют очерёдность открытой.
+-- Третьему кредитору для включения в эту группу нужно подтвердить свой иск.
+private def third := unclear (saleClaim "третий покупатель" 6)
+private def simultaneous := {unresolved with
+  claims := [unclear a,third,unclear b]
+  filings := [suit a 12,{suit third 12 with counts := .pending},suit b 12]}
+example :
+    assess simultaneous a = .ok .priorityOpen ∧
+    assess simultaneous b = .ok .priorityOpen ∧
+    assess simultaneous third = .error (.proof item) ∧
+    assess {simultaneous with claims := simultaneous.claims.reverse} third =
+      .error (.proof item) := ⟨rfl,rfl,rfl,rfl⟩
+
+-- Одна и та же ошибка в дате подтверждения иска влияет на результат
+-- только при переходе к сравнению исков.
+private def misdatedSuit := {suit b 12 with counts := yes 11}
+example :
+    assess {simultaneous with filings := [misdatedSuit]} a = .error .chronology ∧
+    assess {simultaneous with claims := simultaneous.claims.reverse, filings := [misdatedSuit]} a =
+      .error .chronology ∧
+    assess {roster with filings := [misdatedSuit]} a = .ok (.preferred none) := ⟨rfl,rfl,rfl⟩
+
+-- Две самостоятельные ошибки у конкурентов. Порядок записей определяет,
+-- о какой ошибке сообщено первой; приоритет кредитору в обоих случаях не присвоен.
+private def malformedOrigin := {b with arose := .exact (d 5) (d 4)}
+private def missingEvidence := {saleClaim "третий покупатель" 6 with applicable := .pending}
+example :
+    assess {roster with claims := [a,malformedOrigin,missingEvidence]} = .error .chronology ∧
+    assess {roster with claims := [a,missingEvidence,malformedOrigin]} =
+      .error (.proof missingEvidence.matter.file.ref.duty) := ⟨rfl,rfl⟩
+
+-- Две записи одного конкурента делают реестр неоднозначным. Запись по
+-- другой вещи пропускается даже при совпадении ссылки на обязательство.
+example :
+    assess {roster with claims := [b,a,b]} = .error .scope ∧
+    assess {roster with claims := [b,b,a]} = .error .scope ∧
+    assess {roster with claims := [a,b,a]} = .error .scope ∧
+    assess {roster with claims := [b,{b with thing := "запасной станок"},a]} =
+      .ok (.preferred none) := ⟨rfl,rfl,rfl,rfl⟩
+
 example : roster.MayObtain a give (d 20) (d 30) := by
   refine ⟨List.Mem.head _,⟨none,rfl⟩,⟨rfl,rfl,rfl⟩,⟨by decide,True.intro⟩,?_⟩
   rintro ⟨_,impossible⟩
@@ -79,8 +146,96 @@ example :
     assess {gone with changes := [sold,change 19 .debtor]} = .error (.proof a.matter.file.ref.duty) := by
   repeat' first | apply And.intro | rfl
 
+-- Ошибочная хронология передачи значима при выборе убытков, но не мешает
+-- установить, что на более раннем срезе срок требования ещё не наступил.
+private def prematureRecord := {sold with atTime := d 8, known := d 7}
+example :
+    assess {roster with changes := [prematureRecord]} a 9 = .ok .notOutstanding ∧
+    assess {roster with claims := [moneyChoice a,b],changes := [prematureRecord]} a 20 =
+      .error .chronology := ⟨rfl,rfl⟩
+
 private def cash (r : R) (c : C) (day := 20) :=
   (r.money c.matter.file.ref (d day) (d 30) Prod.mk).map (fun award => award.damages)
+/-- Вещь передана по договору второго покупателя. Возвращение вещи
+продавцу не устраняет исполнение именно этого договора. -/
+example :
+    let c := moneyChoice a
+    let r := {gone with claims := [c,b],changes := [sold,change 19 .debtor]}
+    r.noDelivery c (d 20) (d 30) ∧ ¬ r.noDelivery b (d 20) (d 30) ∧
+      assess r c = .ok .damagesChosen ∧ ¬ r.MayObtain c give (d 20) (d 30) ∧
+      cash r c = .ok 4900 ∧ cash r b = .ok 900 := by
+  intro c r
+  have openClaim : r.noDelivery c (d 20) (d 30) := by
+    intro only
+    cases only
+    · exact ⟨some .propertyPassed,rfl,by simp⟩
+    · exact ⟨none,rfl,by simp⟩
+  have result := r.elected_unfulfilled c give (.transferOwnership item) (d 20) (d 30)
+    (d 18) (d 18) Prod.mk rfl rfl rfl rfl openClaim rfl rfl rfl ⟨rfl,rfl⟩ rfl rfl rfl rfl
+    (by decide) rfl rfl rfl rfl rfl rfl rfl rfl
+  refine ⟨openClaim,?_,result.1,result.2.1,?_,rfl⟩
+  · intro noDelivery
+    obtain ⟨status,read,different⟩ := noDelivery true
+    exact different (Except.ok.inj read.symm)
+  · unfold cash
+    rw [result.2.2]
+    rfl
+
+/-- Документ о передаче другому покупателю ещё не поступил. Он нужен
+для решения о вещи, но не меняет выплату первому по его договору. -/
+example :
+    let c := moneyChoice a
+    let r := {gone with claims := [c,b],changes := [{sold with known := d 25}]}
+    r.unfulfilledForMoney c (d 20) (d 24) ∧
+    ¬ r.noDelivery c (d 20) (d 24) ∧ r.noDelivery c (d 20) (d 25) ∧
+    r.assess c.matter.file.ref give (d 20) (d 24) = .error (.proof item) ∧
+      (r.money c.matter.file.ref (d 20) (d 24) Prod.mk).map (fun award => award.damages) = .ok 4900 ∧
+      r.assess c.matter.file.ref give (d 20) (d 25) = .ok .damagesChosen ∧ cash r c = .ok 4900 :=
+  by
+    intro c r
+    have valid : r.unfulfilledForMoney c (d 20) (d 24) := by
+      refine ⟨?_,none,rfl,by simp⟩
+      intro impossible
+      have review : r.deliveryReview c (d 20) (d 24) = .error (.proof item) := rfl
+      rw [review] at impossible
+      cases impossible
+    have result := r.elected_reviewed c give (.transferOwnership item) (d 20) (d 24)
+      (d 18) (d 18) Prod.mk rfl rfl rfl rfl valid rfl rfl rfl ⟨rfl,rfl⟩ rfl rfl rfl rfl
+      (by decide) rfl rfl rfl rfl rfl rfl rfl rfl
+    refine ⟨valid,?_,?_,result.1,?_,rfl,rfl⟩
+    · intro checked
+      obtain ⟨status,read,_⟩ := checked false
+      change (Except.error (.proof item) : Except (Damages.IndividualDelivery.Issue String) (Option (Damages.IndividualDelivery.Outcome String))) = .ok status at read
+      cases read
+    · intro only
+      cases only
+      · exact ⟨some .propertyPassed,rfl,by simp⟩
+      · exact ⟨none,rfl,by simp⟩
+    · rw [result.2.2]
+      rfl
+
+/-- Общая выписка для проверки двух договоров в одной ведомости. -/
+def lateSalePair :=
+  (give,{gone with claims := [moneyChoice a,moneyChoice b],changes := [{sold with known := d 25}]},
+   moneyChoice a,moneyChoice b)
+
+/-- Тот же документ касается исполнения второго договора. Пока он
+недоступен, стоимость нельзя включить в расчёт по этому договору. -/
+example :
+    let c := moneyChoice b
+    let r := {gone with claims := [a,c],changes := [{sold with known := d 25}]}
+    ¬ r.unfulfilledForMoney c (d 20) (d 24) ∧
+    r.assess c.matter.file.ref give (d 20) (d 24) = .error (.proof item) ∧
+    r.money c.matter.file.ref (d 20) (d 24) Prod.mk = .error (.proof item) ∧
+    r.assess c.matter.file.ref give (d 20) (d 25) = .ok .alreadyDelivered ∧
+    (r.money c.matter.file.ref (d 20) (d 25) Prod.mk).map (fun award => award.damages) = .ok 900 := by
+  intro c r
+  refine ⟨?_,rfl,rfl,rfl,rfl⟩
+  rintro ⟨_,status,read,_⟩
+  change (Except.error (.proof item) : Except (Damages.IndividualDelivery.Issue String)
+    (Option (Damages.IndividualDelivery.Outcome String))) = .ok status at read
+  cases read
+
 private def receipt (c : C) (what : Credit String) (id : String) (n : Nat) : Receipt String String :=
   ⟨c.matter.file.ref,id,"рубль",d 19,d 19,what,n⟩
 private def paid (c : C) (rows : List (Receipt String String)) :=
@@ -97,6 +252,33 @@ example :
       .error (.damages .incompatibleCredit) ∧
     cash {roster with claims := [paid a [receipt a .paidDamages "задержка" 300],b]} a = .ok 600 := by
   repeat' first | apply And.intro | rfl
+
+set_option maxRecDepth 8192 in
+example :
+    let c := paid (moneyChoice a) [receipt a .paidDamages "стоимость" 1000]
+    let r := {roster with claims := [c,b]}
+    r.assess c.matter.file.ref give (d 20) (d 30) = .ok .damagesChosen ∧
+      ¬ r.MayObtain c give (d 20) (d 30) ∧ cash r c = .ok 3900 := by
+  intro c r
+  have check := r.elected_value c give (.transferOwnership item) (d 20) (d 30) (d 18) (d 18) Prod.mk
+    rfl rfl rfl rfl rfl rfl rfl rfl rfl ⟨rfl,rfl⟩ rfl rfl rfl rfl (by decide)
+    rfl rfl rfl rfl rfl rfl rfl rfl
+  refine ⟨check.1,check.2.1,?_⟩
+  unfold cash
+  rw [check.2.2]
+  rfl
+
+private def compensationSnapshot (chosen : Bool) (amount : Nat) :=
+  let c := paid (if chosen then moneyChoice a else a) [receipt a .paidDamages "стоимость" amount]
+  let r := {roster with claims := [c,b]}
+  (assess r c,c.matter.status (d 20) (d 30),cash r c)
+
+set_option maxRecDepth 8192 in
+example :
+    compensationSnapshot true 1000 = (.ok .damagesChosen,.ok .retained,.ok 3900) ∧
+    compensationSnapshot true 4900 = (.ok .damagesChosen,.ok (.released .compensation),.ok 0) ∧
+    compensationSnapshot false 4900 = (.ok .released,.ok (.released .compensation),.ok 0) :=
+  ⟨rfl,rfl,rfl⟩
 
 private def forRight (right : Right) : Claim String String (Right × String) :=
   let m := a.matter

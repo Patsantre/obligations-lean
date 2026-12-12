@@ -91,14 +91,14 @@ theorem survivesLaterNotice (ground first second : Moment)
   simp [survives,Option.any,Moment.before] at *
   omega
 
-private structure Arrival (Key Party : Type) where
+structure Arrival (Key Party : Type) where
   move : Proposal Key Party
   rank : Nat
   time : Moment
   certain : Bool
   formal : Bool
 
-private def arrivals [DecidableEq Key] [DecidableEq Party] (chain : Series Key Party Item)
+def arrivals [DecidableEq Key] [DecidableEq Party] (chain : Series Key Party Item)
     (suffix : List (Stage Key Party)) (file : Record Key Party) (cut : Moment) :
     Except Problem (List (Arrival Key Party)) := do
   let mut seen := []
@@ -129,8 +129,30 @@ private def arrivals [DecidableEq Key] [DecidableEq Party] (chain : Series Key P
           | _ => pure ()
   return seen
 
-private def earliestTime (xs : List (Arrival Key Party)) :=
-  (xs.map Arrival.time).foldl (fun o t => some (o.elim t (earlier t))) none
+def firstNotice (dates : List Moment) :=
+  dates.foldl (fun o t => some (o.elim t (earlier t))) none
+
+theorem survivesFirstNotice (arisen : Moment) (dates : List Moment) :
+    survives arisen (firstNotice dates) = true ↔ ∀ d ∈ dates, d.before arisen = false := by
+  have step (prior : Option Moment) (t : Moment) :
+      survives arisen (some (prior.elim t (earlier t))) = true ↔
+      survives arisen prior = true ∧ t.before arisen = false := by
+    cases prior with
+    | none => simp [survives,Option.elim,Option.any]
+    | some p =>
+      simp only [Option.elim,earlier]
+      split <;> simp_all [survives,Option.any,Moment.before] <;> omega
+  have fold (xs : List Moment) (prior : Option Moment) :
+      survives arisen (xs.foldl (fun o t => some (o.elim t (earlier t))) prior) = true ↔
+      survives arisen prior = true ∧ ∀ d ∈ xs, d.before arisen = false := by
+    induction xs generalizing prior with
+    | nil => simp
+    | cons t xs ih =>
+      rw [List.foldl_cons,ih,step]
+      simp [and_assoc]
+  simpa [firstNotice,survives,Option.any] using fold dates none
+
+def earliestTime (xs : List (Arrival Key Party)) := firstNotice (xs.map Arrival.time)
 
 /-- Первая граница для основания, возникшего у первоначального кредитора.
 Вторая дата учитывает также возможную, пока недоказанную доставку. -/
@@ -138,12 +160,105 @@ structure NoticeDates where
   certain : Option Moment
   earliestPossible : Option Moment
 
+/-- Проверка давности возникновения основания. Исход о сохранении здесь
+означает допуск к дальнейшему рассмотрению возражения. -/
+def NoticeDates.admits (d : NoticeDates) (arisen : Moment) : Except Problem Bool :=
+  if !survives arisen d.certain then .ok false
+  else if !survives arisen d.earliestPossible then .error .delivery
+  else .ok true
+
 def originalNoticeDates [DecidableEq Key] [DecidableEq Party] [DecidableEq Item]
     (chain : Series Key Party Item) (cut : Moment) (file : Record Key Party := {}) :
     Except Problem NoticeDates := do
   let steps ← (chain.transfersAt cut).mapError Problem.transfer
   let stamps ← arrivals chain steps file cut
   return ⟨earliestTime (stamps.filter Arrival.certain),earliestTime stamps⟩
+
+/-- Все даты из той же выписки, по которой исчисляются границы возражений.
+Промежуточные кандидаты существенны для совместной оценки нескольких оснований. -/
+def originalNoticeLists [DecidableEq Key] [DecidableEq Party] [DecidableEq Item]
+    (chain : Series Key Party Item) (cut : Moment) (file : Record Key Party := {}) :
+    Except Problem (List Moment × List Moment) := do
+  let steps ← (chain.transfersAt cut).mapError Problem.transfer
+  let stamps ← arrivals chain steps file cut
+  return ((stamps.filter Arrival.certain).map Arrival.time,stamps.map Arrival.time)
+
+/-- Фиксированные даты и отдельная нижняя граница для каждого
+неподтверждённого сообщения, допущенного при чтении выписки. -/
+def originalNoticeWindows [DecidableEq Key] [DecidableEq Party] [DecidableEq Item]
+    (chain : Series Key Party Item) (cut : Moment) (file : Record Key Party := {}) :
+    Except Problem (List Moment × List Moment) := do
+  let steps ← (chain.transfersAt cut).mapError Problem.transfer
+  let stamps ← arrivals chain steps file cut
+  return ((stamps.filter Arrival.certain).map Arrival.time,(stamps.filter (fun a => !a.certain)).map Arrival.time)
+
+/-- Обе публичные выписки одинаково учитывают каждую дату, способную
+исключить основание. Порядок обхода документов несущественен. -/
+theorem windows_dates [DecidableEq Key] [DecidableEq Party] [DecidableEq Item]
+    (chain : Series Key Party Item) (cut : Moment) (file : Record Key Party)
+    (docs : List Moment × List Moment) (read : originalNoticeWindows chain cut file = .ok docs) :
+    ∃ dates, originalNoticeDates chain cut file = .ok dates ∧
+      ∀ g, survives g dates.certain = survives g (firstNotice docs.1) ∧
+        survives g dates.earliestPossible = survives g (firstNotice (docs.1 ++ docs.2)) := by
+  cases steps : chain.transfersAt cut with
+  | error => simp [originalNoticeWindows,steps,Except.mapError,bind,Except.bind] at read
+  | ok ss =>
+    cases seen : arrivals chain ss file cut with
+    | error => simp [originalNoticeWindows,steps,seen,Except.mapError,bind,Except.bind] at read
+    | ok xs =>
+      simp [originalNoticeWindows,steps,seen,Except.mapError,bind,Except.bind,pure,Except.pure] at read
+      subst docs
+      refine ⟨⟨earliestTime (xs.filter Arrival.certain), earliestTime xs⟩,by simp [originalNoticeDates,steps,seen,Except.mapError,bind,Except.bind,pure,Except.pure],?_⟩
+      intro g
+      refine ⟨rfl,Bool.eq_iff_iff.mpr ?_⟩
+      simp only [earliestTime,survivesFirstNotice]
+      let fixed := xs.filter Arrival.certain
+      let optional := xs.filter (fun a => !a.certain)
+      have mem (d : Moment) : d ∈ fixed.map Arrival.time ++ optional.map Arrival.time ↔ d ∈ xs.map Arrival.time := by
+        have append (a b : List Moment) : d ∈ a ++ b ↔ d ∈ a ∨ d ∈ b := by
+          induction a with
+          | nil => simp
+          | cons x a ih => simp [List.mem_cons,ih,or_assoc]
+        rw [append]
+        constructor
+        · rintro (h | h) <;> obtain ⟨x,hx,rfl⟩ := List.mem_map.mp h <;>
+            exact List.mem_map_of_mem _ (List.mem_filter.mp hx).1
+        · intro h
+          obtain ⟨x,hx,rfl⟩ := List.mem_map.mp h
+          cases b : x.certain with
+          | true => exact Or.inl (List.mem_map_of_mem _ (List.mem_filter.mpr ⟨hx,b⟩))
+          | false => exact Or.inr (List.mem_map_of_mem _ (List.mem_filter.mpr ⟨hx,by simp [b]⟩))
+      exact ⟨fun h d hd => h d ((mem d).mp hd),fun h d hd => h d ((mem d).mpr hd)⟩
+
+theorem noticeLists_dates [DecidableEq Key] [DecidableEq Party] [DecidableEq Item]
+    (chain : Series Key Party Item) (cut : Moment) (file : Record Key Party) :
+    (originalNoticeLists chain cut file).map (fun lists =>
+      NoticeDates.mk (firstNotice lists.1) (firstNotice lists.2)) = originalNoticeDates chain cut file := by
+  cases steps : chain.transfersAt cut with
+  | error => simp [originalNoticeLists,originalNoticeDates,steps,Except.mapError,bind,Except.bind,Except.map]
+  | ok ss => cases seen : arrivals chain ss file cut <;>
+      simp [originalNoticeLists,originalNoticeDates,steps,seen,earliestTime,Except.mapError,bind,Except.bind,
+        pure,Except.pure,Except.map]
+
+/-- В любом принятом деле подтверждённые даты образуют подсписок
+возможных в смысле включения; обе границы рассчитаны из тех же записей. -/
+theorem originalDatesWitness [DecidableEq Key] [DecidableEq Party] [DecidableEq Item]
+    (chain : Series Key Party Item) (cut : Moment) (r : Record Key Party) (dates : NoticeDates)
+    (ok : originalNoticeDates chain cut r = .ok dates) :
+    ∃ certain possible : List Moment, (∀ t ∈ certain, t ∈ possible) ∧
+      dates.certain = firstNotice certain ∧ dates.earliestPossible = firstNotice possible := by
+  cases steps : chain.transfersAt cut with
+  | error err => simp [originalNoticeDates,steps,Except.mapError,bind,Except.bind] at ok
+  | ok ss =>
+    cases seen : arrivals chain ss r cut with
+    | error err => simp [originalNoticeDates,steps,seen,Except.mapError,bind,Except.bind] at ok
+    | ok xs =>
+      simp [originalNoticeDates,steps,seen,Except.mapError,bind,Except.bind,pure,Except.pure] at ok
+      cases ok
+      refine ⟨(xs.filter Arrival.certain).map Arrival.time,xs.map Arrival.time,?_,rfl,rfl⟩
+      intro t ht
+      obtain ⟨x,mem,rfl⟩ := List.mem_map.mp ht
+      exact List.mem_map_of_mem _ (List.mem_filter.mp mem).1
 
 private def met [DecidableEq Key] [DecidableEq Party] (r : Record Key Party)
     (g : Ground Key Party) (who : Party) (action : Act) (known byTime : Moment) : Bool :=
@@ -196,8 +311,8 @@ def assess [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (chain : Ser
   if suffix.isEmpty then return .own
   let stamps ← arrivals chain suffix r cut
   let known := stamps.filter Arrival.certain
-  if !survives g.arisen (earliestTime known) then return .laterGround
-  if !survives g.arisen (earliestTime stamps) then throw .delivery
+  let dates : NoticeDates := ⟨earliestTime known,earliestTime stamps⟩
+  if !(← dates.admits g.arisen) then return .laterGround
   let some learned := g.learned | return .preserved
   if cut.before learned then return .preserved
   let edition := fun (p : Proposal Key Party) =>
@@ -221,5 +336,36 @@ def assess [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (chain : Ser
     | .error e => unresolved := some e
   if let some e := unresolved then throw e
   return .preserved
+
+/-- Основание возникло у первоначального кредитора и ещё не обнаружено
+должником. Для этого случая публичное решение точно воспроизводит
+проверку дат, включая неопределённость доставки. -/
+theorem originalUndiscovered [DecidableEq Key] [DecidableEq Party] [DecidableEq Item]
+    (chain : Series Key Party Item) (g : Ground Key Party) (claimant : Party)
+    (cut : Moment) (r : Record Key Party) (steps : List (Stage Key Party))
+    (right : g.right = chain.base.claim.id) (debtor : g.debtor = chain.base.claim.debtor)
+    (title : chain.transfersAt cut = .ok steps) (transferred : steps.isEmpty = false)
+    (holder : (steps.getLast?.map (fun s => s.proposal.move.toParty)).getD chain.base.claim.creditor = claimant)
+    (seat : g.fromSeat = .original) (former : g.former = chain.base.claim.creditor)
+    (known : g.established = true) (existsAt : cut.before g.arisen = false) (undiscovered : g.learned = none) :
+    assess chain g claimant cut r = (do
+      let dates ← originalNoticeDates chain cut r
+      let admitted ← dates.admits g.arisen
+      return if admitted then .preserved else .laterGround) := by
+  cases stamps : arrivals chain steps r cut with
+  | error err =>
+    simp [assess,originalNoticeDates,right,debtor,title,transferred,holder,seat,former,known,existsAt,
+      undiscovered,stamps,bind,Except.bind,Except.mapError,pure,Except.pure,Option.any]
+  | ok events =>
+    let dates : NoticeDates := ⟨earliestTime (events.filter Arrival.certain),earliestTime events⟩
+    cases decision : dates.admits g.arisen with
+    | error err =>
+      simp only [dates] at decision
+      simp [assess,originalNoticeDates,right,debtor,title,transferred,holder,seat,former,known,existsAt,
+        undiscovered,stamps,decision,bind,Except.bind,Except.mapError,pure,Except.pure,Option.any]
+    | ok b =>
+      simp only [dates] at decision
+      cases b <;>
+        simp_all [assess,originalNoticeDates,bind,Except.bind,Except.mapError,pure,Except.pure,Option.any]
 
 end Obligations.ClaimTransfer.Defences

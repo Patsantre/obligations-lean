@@ -25,16 +25,25 @@ private def snapshot (c : Case String String) (day : Nat) (asOf := t 30) :=
   (c.position c.whole (t day) asOf).map (fun p => (p.outstanding,p.pastDue,p.creditorDefault,p.debtorDelay))
 private def n (x : Nat) := Bounds.mk x x
 example :
-    snapshot machine 10 = .ok (1,0,n 0,n 0) ∧ snapshot machine 11 = .ok (1,1,n 0,n 1) ∧
-    snapshot (held loading) 12 = .ok (1,1,n 1,n 0) ∧ snapshot (held loading) 14 = .ok (1,1,n 0,n 1) ∧
+    snapshot machine 10 = .ok (1,0,n 0,n 0) ∧
+    snapshot machine 11 = .ok (1,1,n 0,n 1) ∧
+    snapshot (held loading) 12 = .ok (1,1,n 1,n 0) ∧
+    snapshot (held loading) 14 = .ok (1,1,n 0,n 1) :=
+  ⟨rfl,rfl,rfl,rfl⟩
+
+example :
     snapshot (held {loading with otherwiseAble := no}) 12 = .ok (1,1,n 0,n 1) ∧
     snapshot (held {loading with otherwiseAble := .pending}) 12 = .ok (1,1,⟨0,1⟩,⟨0,1⟩) ∧
     snapshot (held {loading with ends := some (t 14,yes 19)}) 15 (t 16) = .ok (1,1,⟨0,1⟩,⟨0,1⟩) ∧
-    snapshot (held {loading with actor := "посторонний"}) 12 = .ok (1,1,n 0,n 1) ∧
+    snapshot (held {loading with actor := "посторонний"}) 12 = .ok (1,1,n 0,n 1) :=
+  ⟨rfl,rfl,rfl,rfl⟩
+
+example :
     snapshot (held {loading with preventsPerformance := no}) 12 = .ok (1,1,n 1,n 1) ∧
     snapshot {machine with barriers := [loading,loading]} 12 = snapshot (held loading) 12 ∧
-    snapshot {machine with barriers := [loading,{loading with otherwiseAble := no}]} 12 = .error (.conflictingEntry loading.id) := by
-  repeat' first | apply And.intro | rfl
+    snapshot {machine with barriers := [loading,{loading with otherwiseAble := no}]} 12 = .error (.conflictingEntry loading.id) :=
+  ⟨rfl,(show snapshot {machine with barriers := [loading,loading]} 12 = .ok (1,1,n 1,n 0) from rfl).trans
+    (show snapshot (held loading) 12 = .ok (1,1,n 1,n 0) from rfl).symm,rfl⟩
 
 private def paper (p : Paper) := held {loading with ground := .paper p}
 private def outsourced (known : ThirdPartyPayment.Circumstance) : ThirdPartyPayment.Offer313 :=

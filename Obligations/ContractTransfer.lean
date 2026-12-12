@@ -108,7 +108,7 @@ def Decision.voidFor [DecidableEq Key] (s : Decision Key) (id : Key) :=
 private def Case.ids (c : Case Key Party Item) :=
   c.source.credits.map (fun x => x.origin.claim.id) ++ c.source.duties.map (fun x => x.source.claim.id) ++ c.source.powers.map Power.id
 
-private def Case.check [DecidableEq Key] [DecidableEq Party] (c : Case Key Party Item) (cut asOf : Moment) : Except Issue Unit := do
+def Case.check [DecidableEq Key] [DecidableEq Party] (c : Case Key Party Item) (cut asOf : Moment) : Except Issue Unit := do
   let r := c.agreement.ref
   if asOf.before cut then throw .dates
   if c.source.completeThrough.before cut || c.history.register.completeThrough.before asOf then throw .incomplete
@@ -202,8 +202,8 @@ def Case.assess [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (c : Ca
     | .form .invalid => return ⟨.invalid,formation.agreed,c.ids,exempt⟩
     | _ => return ⟨.pending formation.finding,none,[],exempt⟩
   if cut.before start then return ⟨.pending .notYetEffective,none,[],exempt⟩
-  for d in c.source.duties do
-    if c.retainedRent.contains d.source.claim.id && !d.useReceived.any (·.before start) then throw .scope
+  if c.source.duties.any (fun d => c.retainedRent.contains d.source.claim.id && !d.useReceived.any (·.before start)) then
+    throw .scope
   if !bad.isEmpty && !c.severability.any (fun e => e.ref == r) then
     return ← c.resolve start asOf bad exempt
   let mut undetermined := []
@@ -226,6 +226,44 @@ theorem invalidTermWithoutSeverability [DecidableEq Key] [DecidableEq Party] (c 
     c.resolve stamp asOf (first :: others) exempt =
       .ok ⟨.invalid,some stamp,(first :: others).eraseDups,exempt⟩ := by
   simp [Case.resolve,noRuling,List.isEmpty]
+  rfl
+
+/-- В обычном двустороннем договоре хотя бы один не переведённый из-за
+отсутствия согласия долг препятствует замене стороны по всему соглашению,
+если отделимость условий не установлена. -/
+theorem Case.withoutConsent [DecidableEq Key] [DecidableEq Party] [DecidableEq Item]
+    (c : Case Key Party Item) (cut known signed : Moment) (formation : DebtAssumption.Decision)
+    (checked : c.check cut known = .ok ()) (ordinary : c.lease = none)
+    (vote : c.agreement.decide c.facts cut known = .ok formation)
+    (missing : formation.finding = .noConsent) (signature : formation.agreed = some signed)
+    (rent : c.retainedRent = []) (whole : c.severability = none) (duties : c.source.duties ≠ [])
+    (time : cut.before (c.agreement.notBefore.elim signed (ClaimTransfer.Future.later signed)) = false) :
+    let start := c.agreement.notBefore.elim signed (ClaimTransfer.Future.later signed)
+    let bad := (c.invalid.filter (fun e => e.ref == c.agreement.ref && !known.before e.established)).map InvalidTerm.term ++
+      c.source.duties.map (fun d => d.source.claim.id)
+    c.assess cut known = .ok ⟨.invalid,some start,bad.eraseDups,false⟩ := by
+  let start := c.agreement.notBefore.elim signed (ClaimTransfer.Future.later signed)
+  let bad := (c.invalid.filter (fun e => e.ref == c.agreement.ref && !known.before e.established)).map InvalidTerm.term ++
+    c.source.duties.map (fun d => d.source.claim.id)
+  have hasDuty : c.source.duties.isEmpty = false := by cases eq : c.source.duties <;> simp_all [List.isEmpty]
+  have nonempty : bad.isEmpty = false := by
+    dsimp only [bad]
+    cases (c.invalid.filter _).map InvalidTerm.term <;> cases eq : c.source.duties <;> simp_all [List.isEmpty]
+  have allowed : c.source.duties.any (fun d => c.retainedRent.contains d.source.claim.id &&
+      !d.useReceived.any (·.before start)) = false := by
+    cases b : c.source.duties.any _ with
+    | false => rfl
+    | true => simp [List.any_eq_true,rent] at b
+  have clock : cut.before start = false := time
+  change c.assess cut known = .ok ⟨.invalid,some start,bad.eraseDups,false⟩
+  unfold Case.assess
+  simp only [checked,Case.formation,ordinary,vote,Except.mapError,bind,Except.bind,pure,Except.pure,
+    missing,signature,hasDuty,Bool.false_eq_true,if_false]
+  dsimp only [start] at clock allowed
+  dsimp only [bad] at nonempty
+  rw [clock,allowed,nonempty,whole]
+  simp only [Option.any,Bool.not_false,Bool.and_self,Bool.false_eq_true,if_false,if_true]
+  simp only [Case.resolve,nonempty,whole,Bool.false_eq_true,if_false]
   rfl
 
 end Obligations.ContractTransfer
