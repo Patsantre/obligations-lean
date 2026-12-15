@@ -479,6 +479,22 @@ if sys.argv[1:] == ["--lean"]:
     imports.add("Audit.BookDepositCutsComplete")
     imports.add("Audit.BookTriggerCutsComplete")
     imports.add("Audit.BookExchangeCutsComplete")
+    imports.add("Audit.BookAccessoryCutsComplete")
+    imports.add("Audit.BookPenaltyCutsComplete")
+    imports.add("Audit.BookSuretyCutsComplete")
+    imports.add("Audit.BookSubrogCutsComplete")
+    imports.add("Audit.BookWarningCutsComplete")
+    imports.add("Audit.BookDischargeCutsComplete")
+    imports.add("Audit.BookPromiseCutsComplete")
+    imports.add("Audit.BookAutonomyCutsComplete")
+    imports.add("Audit.BookRevokeCutsComplete")
+    imports.add("Audit.BookPairCutsComplete")
+    imports.add("Audit.BookDispatchCutsComplete")
+    imports.add("Audit.BookReviewCutsComplete")
+    imports.add("Audit.BookPauseCutsComplete")
+    imports.add("Audit.BookCloseCutsComplete")
+    imports.add("Audit.BookEarnestCutsComplete")
+    imports.add("Audit.BookAssetCutsComplete")
     imports.add("Audit.BookCoercionTests")
     imports.add("Audit.BookDiagnosisTest")
     for mod in sorted(imports):
@@ -921,6 +937,40 @@ if sys.argv[1:] == ["--lean"]:
             "BookTriggerCuts.examples105", "BookTriggerCuts.boundary105",
             "BookExchangeCuts.decision105", "BookExchangeCuts.refusal105", "BookExchangeCuts.risk105",
             "BookExchangeCuts.examples105", "BookExchangeCuts.contrast105", "BookExchangeCuts.boundary105",
+            "BookAccessoryCuts.decision105", "BookAccessoryCuts.recovery105", "BookAccessoryCuts.extension105",
+            "BookAccessoryCuts.difference105", "BookAccessoryCuts.loan105",
+            "BookAccessoryCuts.examples105", "BookAccessoryCuts.boundary105",
+            "BookPenaltyCuts.decision105", "BookPenaltyCuts.base105", "BookPenaltyCuts.range105",
+            "BookPenaltyCuts.forecast105","BookPenaltyCuts.examples105","BookPenaltyCuts.boundary105",
+            "BookSuretyCuts.decision105", "BookSuretyCuts.release105", "BookSuretyCuts.waiver105",
+            "BookSuretyCuts.examples105","BookSuretyCuts.boundary105",
+            "BookSubrogCuts.decision105", "BookSubrogCuts.interval105",
+            "BookSubrogCuts.examples105","BookSubrogCuts.boundary105",
+            "BookWarningCuts.decision105", "BookWarningCuts.payment105", "BookWarningCuts.grounded105", "BookWarningCuts.sale105",
+            "BookWarningCuts.examples105","BookWarningCuts.boundary105",
+            "BookDischargeCuts.decision105", "BookDischargeCuts.principal105", "BookDischargeCuts.priority105",
+            "BookDischargeCuts.examples105","BookDischargeCuts.transferred105","BookDischargeCuts.mismatch105",
+            "BookDischargeCuts.corrected105","BookDischargeCuts.boundary105",
+            "BookPromiseCuts.decision105", "BookPromiseCuts.compare105","BookPromiseCuts.unique105",
+            "BookPromiseCuts.examples105","BookPromiseCuts.trial105","BookPromiseCuts.boundary105",
+            "BookAutonomyCuts.decision105", "BookAutonomyCuts.inverse105","BookAutonomyCuts.unique105",
+            "BookAutonomyCuts.examples105","BookAutonomyCuts.recover105","BookAutonomyCuts.boundary105",
+            "BookRevokeCuts.decision105", "BookRevokeCuts.unique105",
+            "BookRevokeCuts.examples105","BookRevokeCuts.timing105","BookRevokeCuts.boundary105",
+            "BookPairCuts.decision105", "BookPairCuts.unique105",
+            "BookPairCuts.examples105","BookPairCuts.transfer105","BookPairCuts.earlier105","BookPairCuts.boundary105",
+            "BookDispatchCuts.decision105", "BookDispatchCuts.unique105",
+            "BookDispatchCuts.examples105","BookDispatchCuts.timing105","BookDispatchCuts.boundary105",
+            "BookReviewCuts.decision105", "BookReviewCuts.unique105",
+            "BookReviewCuts.examples105","BookReviewCuts.calendar105","BookReviewCuts.boundary105",
+            "BookPauseCuts.decision105", "BookPauseCuts.unique105",
+            "BookPauseCuts.examples105","BookPauseCuts.losses105","BookPauseCuts.conserved105","BookPauseCuts.boundary105",
+            "BookCloseCuts.decision105", "BookCloseCuts.unique105",
+            "BookCloseCuts.examples105","BookCloseCuts.inverse105","BookCloseCuts.requiresComplete","BookCloseCuts.boundary105",
+            "BookEarnestCuts.decision105", "BookEarnestCuts.ambiguous105",
+            "BookEarnestCuts.examples105","BookEarnestCuts.uniqueBasis","BookEarnestCuts.proved","BookEarnestCuts.boundary105",
+            "BookAssetCuts.decision105", "BookAssetCuts.overlap105",
+            "BookAssetCuts.examples105","BookAssetCuts.alternative105","BookAssetCuts.reconciled","BookAssetCuts.boundary105",
             "BookAuthorSources.repeated105", "BookAuthorSources.restored105", "BookAuthorSources.incompatible105"]
     print("def reviewedPoints := And.intro", pair(["Obligations.Audit." + n for n in core]),
           pair([proofs[k] for k in out]))

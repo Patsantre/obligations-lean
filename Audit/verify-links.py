@@ -604,6 +604,201 @@ def main(file):
                 assert points[key] in together,(name,key)
             for lemma in ("contrast105","risk105","refusal105"):
                 assert exchanges+lemma in together,(name,lemma)
+    accessorycuts="Obligations.Audit.BookAccessoryCuts."
+    for name in ("decision105","examples105","boundary105"):
+        together=reach(nodes,accessorycuts+name,True)
+        for key in ("2.24/3","2.25/§","2.26/2","2.26/3","3.1/1","3.1/2","3.1/3","3.1/4"):
+            assert points[key] in together,(name,key)
+        assert exchanges+"decision105" in together and "Obligations.Audit.BookGround.full105" in together,name
+        for lemma in ("reviewExact","certify","compareExact","sameLimitAt","sameCapacity","invalidLoan",
+                      "next","possible","bound","difference","zeroExact","policyLimit","gain"):
+            assert accessorycuts+lemma in together,(name,lemma)
+        if name=="boundary105":
+            for lemma in ("loan105","extension105","difference105","recovery105"):
+                assert accessorycuts+lemma in together,(name,lemma)
+    penaltycuts="Obligations.Audit.BookPenaltyCuts."
+    for name in ("decision105","examples105","boundary105"):
+        together=reach(nodes,penaltycuts+name,True)
+        for key in ("2.26/3","3.1/1","3.2/1","3.3/§","3.4/1","3.5/1","3.5/2","3.5/3"):
+            assert points[key] in together,(name,key)
+        assert accessorycuts+"decision105" in together and "Obligations.Audit.BookGround.full105" in together,name
+        for lemma in ("exactTest","assessed","sourceExact","historyExact","explainsExact","bounds"):
+            assert penaltycuts+lemma in together,(name,lemma)
+        if name=="boundary105":
+            for key in ("3.2/2","3.4/2"):
+                assert points[key] in together,(name,key)
+            for lemma in ("base105","range105","forecast105","contrast105"):
+                assert penaltycuts+lemma in together,(name,lemma)
+    suretycuts="Obligations.Audit.BookSuretyCuts."
+    for name in ("decision105","examples105","boundary105"):
+        together=reach(nodes,suretycuts+name,True)
+        for key in ("2.26/3","3.1/1","3.2/1","3.3/§","3.4/1","3.5/3","3.6/1","3.6/3","3.8/4"):
+            assert points[key] in together,(name,key)
+        assert penaltycuts+"decision105" in together and "Obligations.Audit.BookGround.full105" in together,name
+        for lemma in ("amount","single","dispute","support","ledgerExact","image","cross","shape","step","decision"):
+            assert suretycuts+lemma in together,(name,lemma)
+        if name=="boundary105":
+            for lemma in ("waiver105","release105"):
+                assert suretycuts+lemma in together,(name,lemma)
+    subrogcuts="Obligations.Audit.BookSubrogCuts."
+    for name in ("decision105","examples105","boundary105"):
+        together=reach(nodes,subrogcuts+name,True)
+        for key in ("2.26/3","3.5/3","3.6/3","3.8/4","3.9/1","3.9/2","3.9/5","3.10/3"):
+            assert points[key] in together,(name,key)
+        assert suretycuts+"decision105" in together and "Obligations.Audit.BookGround.full105" in together,name
+        for lemma in ("recordExact","splitPayment","paidMore","principal","transferExact","windowExact","scanExact",
+                      "defenceExact","proceedsExact","estateExact","exactPayment","covered"):
+            assert subrogcuts+lemma in together,(name,lemma)
+        if name=="boundary105":
+            for key in ("3.9/3","3.9/4","3.10/1","3.10/2"):
+                assert points[key] in together,(name,key)
+            for lemma in ("interval105","mixedTransfer","risk","orders"):
+                assert subrogcuts+lemma in together,(name,lemma)
+    warningcuts="Obligations.Audit.BookWarningCuts."
+    for name in ("decision105","examples105","boundary105"):
+        together=reach(nodes,warningcuts+name,True)
+        for key in ("2.26/3","3.5/3","3.6/3","3.8/4","3.9/1","3.9/2","3.10/3","3.11/1"):
+            assert points[key] in together,(name,key)
+        assert subrogcuts+"decision105" in together and "Obligations.Audit.BookGround.full105" in together,name
+        for lemma in ("erase","direction","impact","invariant","credited","choiceExact","refundExact",
+                      "orderExact","fitsExact","inspectExact","auditExact","checkExact","valueExact"):
+            assert warningcuts+lemma in together,(name,lemma)
+        if name=="boundary105":
+            assert points["3.11/2"] in together,name
+            for lemma in ("payment105","fullRefund","priceExact","sale105","grounded105"):
+                assert warningcuts+lemma in together,(name,lemma)
+    dischargecuts="Obligations.Audit.BookDischargeCuts."
+    for name in ("decision105","examples105","boundary105","mismatch105","corrected105"):
+        together=reach(nodes,dischargecuts+name,True)
+        for key in ("2.26/3","3.8/4","3.9/1","3.11/1","3.12/1","3.12/2","3.12/3","3.12/5"):
+            assert points[key] in together,(name,key)
+        assert warningcuts+"grounded105" in together and "Obligations.Audit.BookGround.full105" in together,name
+        for lemma in ("verifyExact","identify","checkExact","continuityOf","coveredAmount","unchanged"):
+            assert dischargecuts+lemma in together,(name,lemma)
+        if name=="boundary105":
+            for key in ("3.12/4","3.12/6"):
+                assert points[key] in together,(name,key)
+            for lemma in ("priority105","principal105","transferred105","exactAfter","uniqueAfter","amountExact","inspectExact"):
+                assert dischargecuts+lemma in together,(name,lemma)
+        if name=="corrected105":
+            for lemma in ("mismatch105","postingExact","correctedExact"):
+                assert dischargecuts+lemma in together,(name,lemma)
+    promisecuts="Obligations.Audit.BookPromiseCuts."
+    for name in ("decision105","examples105","boundary105"):
+        together=reach(nodes,promisecuts+name,True)
+        for key in ("2.26/3","3.8/4","3.11/1","3.12/3","3.13/1","3.13/2","3.13/3","3.13/4"):
+            assert points[key] in together,(name,key)
+        assert dischargecuts+"decision105" in together and "Obligations.Audit.BookGround.full105" in together,name
+        for lemma in ("routeExact","exactResult","rawExact"):
+            assert promisecuts+lemma in together,(name,lemma)
+        if name=="boundary105":
+            assert points["3.13/5"] in together
+            for lemma in ("trial105","unique105","compare105","threshold","alternatives"):
+                assert promisecuts+lemma in together,(name,lemma)
+    autonomycuts="Obligations.Audit.BookAutonomyCuts."
+    for name in ("decision105","examples105","boundary105"):
+        together=reach(nodes,autonomycuts+name,True)
+        for key in ("2.26/3","3.8/4","3.11/1","3.12/3","3.13/1","3.13/2","3.13/3","3.13/4","3.14/1","3.14/2","3.14/3"):
+            assert points[key] in together,(name,key)
+        assert promisecuts+"trial105" in together and "Obligations.Audit.BookGround.full105" in together,name
+        for lemma in ("unaffected","stableExact","directions","payment","reviewed"):
+            assert autonomycuts+lemma in together,(name,lemma)
+        if name=="boundary105":
+            for lemma in ("inverse105","unique105","recover105","switch"):
+                assert autonomycuts+lemma in together,(name,lemma)
+    revokecuts="Obligations.Audit.BookRevokeCuts."
+    for name in ("decision105","examples105","boundary105"):
+        together=reach(nodes,revokecuts+name,True)
+        for key in ("2.26/3","3.8/4","3.11/1","3.12/3","3.13/1","3.14/1","3.14/2","3.14/3","3.15/1","3.15/2","3.15/3","3.15/4"):
+            assert points[key] in together,(name,key)
+        assert autonomycuts+"boundary105" in together and "Obligations.Audit.BookGround.full105" in together,name
+        for lemma in ("firstExact","claimExact","gapOf","timeline","missingConsent","raw","distinguish"):
+            assert revokecuts+lemma in together,(name,lemma)
+        if name=="boundary105":
+            for lemma in ("timing105","unique105"):
+                assert revokecuts+lemma in together,(name,lemma)
+    paircuts="Obligations.Audit.BookPairCuts."
+    for name in ("decision105","examples105","boundary105"):
+        together=reach(nodes,paircuts+name,True)
+        for key in ("2.26/3","3.8/4","3.11/1","3.12/3","3.13/1","3.14/1","3.14/2","3.14/3","3.15/1","3.15/2","3.15/3","3.15/4","3.16/1","3.16/2"):
+            assert points[key] in together,(name,key)
+        assert revokecuts+"decision105" in together and "Obligations.Audit.BookGround.full105" in together,name
+        for lemma in ("moveExact","answer","distinguish"):
+            assert paircuts+lemma in together,(name,lemma)
+        if name=="boundary105":
+            for lemma in ("transfer105","earlier105","unique105","moveNecessary","noSlack","exactHistory"):
+                assert paircuts+lemma in together,(name,lemma)
+    dispatchcuts="Obligations.Audit.BookDispatchCuts."
+    for name in ("decision105","examples105","boundary105"):
+        together=reach(nodes,dispatchcuts+name,True)
+        for key in ("2.26/3","3.8/4","3.11/1","3.12/3","3.13/1","3.14/1","3.14/2","3.14/3","3.15/1","3.15/2","3.15/3","3.15/4","3.16/1","3.16/2","3.17/§"):
+            assert points[key] in together,(name,key)
+        assert paircuts+"examples105" in together and "Obligations.Audit.BookGround.full105" in together,name
+        for lemma in ("compare","scanExact","timelyExact","test","distinctRows"):
+            assert dispatchcuts+lemma in together,(name,lemma)
+        if name=="boundary105":
+            for lemma in ("timing105","unique105","hidden"):
+                assert dispatchcuts+lemma in together,(name,lemma)
+    reviewcuts="Obligations.Audit.BookReviewCuts."
+    for name in ("decision105","examples105","boundary105"):
+        together=reach(nodes,reviewcuts+name,True)
+        for key in ("2.26/3","3.8/4","3.11/1","3.12/3","3.13/1","3.14/1","3.14/2","3.14/3","3.15/1","3.15/2","3.15/3","3.15/4","3.16/1","3.16/2","3.17/§","3.18/2","3.19/1","3.19/2","3.19/3"):
+            assert points[key] in together,(name,key)
+        assert dispatchcuts+"examples105" in together and "Obligations.Audit.BookGround.full105" in together,name
+        for lemma in ("submission","exactDates","clockExact","alignedReport","accepted","replay","rawAgreement","prompt"):
+            assert reviewcuts+lemma in together,(name,lemma)
+        if name=="boundary105":
+            assert points["3.18/1"] in together
+            for lemma in ("calendar105","unique105","objection","mismatch","samples","sequence","choices"):
+                assert reviewcuts+lemma in together,(name,lemma)
+    pausecuts="Obligations.Audit.BookPauseCuts."
+    for name in ("decision105","examples105","boundary105"):
+        together=reach(nodes,pausecuts+name,True)
+        for key in ("2.26/3","3.8/4","3.11/1","3.12/3","3.13/1","3.14/1","3.14/2","3.14/3","3.15/1","3.15/2","3.15/3","3.15/4","3.16/1","3.16/2","3.17/§","3.18/2","3.19/1","3.19/2","3.19/3","3.20/§","3.21/1","3.21/2","3.21/3","3.21/5"):
+            assert points[key] in together,(name,key)
+        assert reviewcuts+"examples105" in together and "Obligations.Audit.BookGround.full105" in together,name
+        for lemma in ("verified","rules","byDeadline","range","endpoint","balances","checkedExact"):
+            assert pausecuts+lemma in together,(name,lemma)
+        if name=="boundary105":
+            assert points["3.21/4"] in together
+            for lemma in ("unique105","losses105","conserved105","identified","oldAndNew","counted","costs","early","delivery"):
+                assert pausecuts+lemma in together,(name,lemma)
+    closecuts="Obligations.Audit.BookCloseCuts."
+    for name in ("decision105","examples105","boundary105"):
+        together=reach(nodes,closecuts+name,True)
+        for key in ("2.26/3","3.8/4","3.11/1","3.12/3","3.13/1","3.14/1","3.14/2","3.14/3","3.15/1","3.15/2","3.15/3","3.15/4","3.16/1","3.16/2","3.17/§","3.18/2","3.19/1","3.19/2","3.19/3","3.20/§","3.21/1","3.21/2","3.21/3","3.21/5","3.22/1","3.22/2","3.23/1","3.23/2","3.23/3","3.24/2"):
+            assert points[key] in together,(name,key)
+        assert pausecuts+"examples105" in together and "Obligations.Audit.BookGround.full105" in together,name
+        for lemma in ("established","document","comparison","amount","firstAfterPayment","screenedPayments","balance","consentOnly"):
+            assert closecuts+lemma in together,(name,lemma)
+        if name=="boundary105":
+            assert points["3.24/1"] in together
+            for lemma in ("unique105","retained","splitPayment","mismatch","payments"):
+                assert closecuts+lemma in together,(name,lemma)
+    earnestcuts="Obligations.Audit.BookEarnestCuts."
+    for name in ("decision105","examples105","boundary105"):
+        together=reach(nodes,earnestcuts+name,True)
+        for key in ("2.26/3","3.8/4","3.11/1","3.12/3","3.13/1","3.14/1","3.14/2","3.14/3","3.15/1","3.15/2","3.15/3","3.15/4","3.16/1","3.16/2","3.17/§","3.18/2","3.19/1","3.19/2","3.19/3","3.20/§","3.21/1","3.21/2","3.21/3","3.21/5","3.22/1","3.22/2","3.23/1","3.23/2","3.23/3","3.24/2","3.25/1","3.25/2","3.25/3","3.26/1","3.26/2","3.27/1","3.27/3","3.27/4"):
+            assert points[key] in together,(name,key)
+        assert closecuts+"examples105" in together and "Obligations.Audit.BookGround.full105" in together,name
+        for lemma in ("checked","audit","assessed","proved","posting","postedTrace","totals","reconciled","agree"):
+            assert earnestcuts+lemma in together,(name,lemma)
+        if name=="boundary105":
+            assert points["3.25/4"] in together and points["3.27/2"] in together
+            for lemma in ("ambiguous105","bothReadings","conserved","uniqueBasis","records","finalReturn","purpose"):
+                assert earnestcuts+lemma in together,(name,lemma)
+    assetcuts="Obligations.Audit.BookAssetCuts."
+    for name in ("decision105","examples105","boundary105"):
+        together=reach(nodes,assetcuts+name,True)
+        for key in ("2.26/3","3.8/4","3.11/1","3.12/3","3.13/1","3.14/1","3.14/2","3.14/3","3.15/1","3.15/2","3.15/3","3.15/4","3.16/1","3.16/2","3.17/§","3.18/2","3.19/1","3.19/2","3.19/3","3.20/§","3.21/1","3.21/2","3.21/3","3.21/5","3.22/1","3.22/2","3.23/1","3.23/2","3.23/3","3.24/2","3.25/1","3.25/2","3.25/3","3.26/1","3.26/2","3.27/1","3.27/3","3.27/4","4.2/§"):
+            assert points[key] in together,(name,key)
+        assert earnestcuts+"examples105" in together and "Obligations.Audit.BookGround.full105" in together,name
+        for lemma in ("valid","opened","crossed","reconciled","kept","personal","guarded","oldCut","feeBalance"):
+            assert assetcuts+lemma in together,(name,lemma)
+        if name=="boundary105":
+            assert points["3.28/§"] in together and points["4.1/4"] in together
+            for lemma in ("alternative105","overlap105","mask","incompatible","ledger","qualifies","custody","fees","noShift"):
+                assert assetcuts+lemma in together,(name,lemma)
     # Every reported intersection is backed by two paths to the very same name.
     def distance(p,n):
         d=0
