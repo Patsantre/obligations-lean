@@ -38,18 +38,21 @@ def read_toc(path):
 def source_from_notes(law, article):
     number = re.escape(article)
     if law == CIVIL_CODE:
-        filename = "README.md"
+        notes_files = sorted((ROOT / "docs").glob("[0-9][0-9]-*.md"))
         label = rf"[^\[\]\n]*\b(?:статья|статьи|ст\.)\s+{number}\s+ГК РФ"
         target = r"https://www\.consultant\.ru/document/cons_doc_LAW_5142/[0-9a-f]{40}/"
     elif law == LLC_ACT:
-        filename = "LAWS.md"
+        notes_files = [ROOT / "LAWS.md"]
         label = rf"Статья {number}"
         target = r"https://base\.garant\.ru/12109720/[0-9a-f]{32}/"
     else:
         return None
-    notes = (ROOT / filename).read_text(encoding="utf-8")
-    link = re.search(rf"\[{label}\]\(({target})\)", notes, re.IGNORECASE)
-    return link[1] if link else None
+    pattern = re.compile(rf"\[{label}\]\(({target})\)", re.IGNORECASE)
+    for path in notes_files:
+        link = pattern.search(path.read_text(encoding="utf-8"))
+        if link:
+            return link[1]
+    return None
 
 
 def coverage(models, cache):

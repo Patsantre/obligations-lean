@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="360" viewBox="0 0 1000 360"
+     role="img" aria-labelledby="title desc">
+<title id="title">Распределение платежа</title>
+<desc id="desc">В тысячах рублей оплачены издержки 200, проценты 300 и 100 из 500 основного долга. Остаток 400.</desc>
+<g font-family="Arial, Liberation Sans, Helvetica, sans-serif">
+<rect width="1000" height="360" rx="20" fill="#102c3a"/>
+<defs><pattern id="lines" patternUnits="userSpaceOnUse" width="12" height="12"><path d="M-3 3L3 -3M0 12L12 0M9 15L15 9" stroke="#577686" stroke-width="1.5"/></pattern></defs>
+<text x="48" y="53" fill="#6be3bb" font-size="19" font-weight="700" text-anchor="start">ГЛАВА 2    /    § 14</text>
+<text x="952" y="53" fill="#deedf1" font-size="21" font-weight="400" text-anchor="end">Суммы в тыс. ₽</text>
+<text x="48" y="105" fill="white" font-size="41" font-weight="700" text-anchor="start">Куда пошли 600 000 ₽?</text>
+<text x="140.0" y="151" fill="#deedf1" font-size="24" font-weight="400" text-anchor="middle">Издержки</text>
+<path d="M53 171v-8H227.0v8" fill="none" stroke="#82a4b3" stroke-width="2"/>
+<text x="365.0" y="151" fill="#deedf1" font-size="24" font-weight="400" text-anchor="middle">Проценты</text>
+<path d="M233.0 171v-8H497.0v8" fill="none" stroke="#82a4b3" stroke-width="2"/>
+<text x="725.0" y="151" fill="#deedf1" font-size="24" font-weight="400" text-anchor="middle">Основной долг</text>
+<path d="M503.0 171v-8H947.0v8" fill="none" stroke="#82a4b3" stroke-width="2"/>
+<rect x="52" y="178" width="176.0" height="72" rx="6" fill="#6be3bb"/>
+<text x="140.0" y="226" fill="#102c3a" font-size="34" font-weight="700" text-anchor="middle">200</text>
+<rect x="232.0" y="178" width="266.0" height="72" rx="6" fill="#6be3bb"/>
+<text x="365.0" y="226" fill="#102c3a" font-size="34" font-weight="700" text-anchor="middle">300</text>
+<rect x="502.0" y="178" width="86.0" height="72" rx="6" fill="#6be3bb"/>
+<text x="545.0" y="226" fill="#102c3a" font-size="34" font-weight="700" text-anchor="middle">100</text>
+<rect x="592.0" y="178" width="356.0" height="72" rx="6" fill="#274959"/>
+<rect x="592.0" y="178" width="356.0" height="72" rx="6" fill="url(#lines)"/>
+<rect x="723.0" y="189" width="94" height="50" rx="5" fill="#274959"/>
+<text x="770.0" y="226" fill="white" font-size="34" font-weight="700" text-anchor="middle">400</text>
+<path d="M52 263v10H587.0v-10" fill="none" stroke="#6be3bb" stroke-width="2"/>
+<text x="319.5" y="317" fill="#6be3bb" font-size="28" font-weight="700" text-anchor="middle">Погашено  600</text>
+<path d="M593.0 263v10H948v-10" fill="none" stroke="#deedf1" stroke-width="2"/>
+<text x="770.5" y="317" fill="#deedf1" font-size="28" font-weight="700" text-anchor="middle">Осталось  400</text>
+</g>
+</svg>
