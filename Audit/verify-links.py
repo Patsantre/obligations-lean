@@ -550,6 +550,60 @@ def main(file):
             assert points["2.22/2"] in together
             for lemma in ("payer105","amount105","fixed105","balance105","balanceAt","allowsExact","fixedExact"):
                 assert regression+lemma in together,(name,lemma)
+    creditors="Obligations.Audit.BookCreditorCuts."
+    for name in ("decision105","examples105","boundary105"):
+        together=reach(nodes,creditors+name,True)
+        for key in ("2.16/1","2.17/1","2.19/1","2.23/1","2.23/3","2.23/4"):
+            assert points[key] in together,(name,key)
+        assert sharedmatrix+"qualify105" in together and "Obligations.Audit.BookGround.full105" in together,name
+        for lemma in ("solutionExact","paid","distribution","possibleExact","probeExact","testExact",
+                      "atExact","translate","lowerExact","truncate","candidate"):
+            assert creditors+lemma in together,(name,lemma)
+        if name=="boundary105":
+            assert points["2.23/2"] in together
+            for lemma in ("gap105","separate105","balance105","gap","personal"):
+                assert creditors+lemma in together,(name,lemma)
+    depositcuts="Obligations.Audit.BookDepositCuts."
+    for name in ("decision105","examples105","boundary105"):
+        together=reach(nodes,depositcuts+name,True)
+        for key in ("2.23/1","2.24/1","2.24/1/1","2.24/1/2","2.24/1/3","2.24/1/4","2.24/1.1","2.24/2","2.24/3"):
+            assert points[key] in together,(name,key)
+        assert sharedmatrix+"qualify105" in together and "Obligations.Audit.BookGround.full105" in together,name
+        assert creditors+"probeExact" in together
+        for lemma in ("soundExact","back","receipt","credit","proceeds","visible","exactLog","stamps","update"):
+            assert depositcuts+lemma in together,(name,lemma)
+        if name=="boundary105":
+            assert points["2.23/4"] in together
+            for lemma in ("blocked105","conflict105","balance105","return105","distribute105",
+                          "findReturn","findCollection","restored","exclusive"):
+                assert depositcuts+lemma in together,(name,lemma)
+    triggercuts="Obligations.Audit.BookTriggerCuts."
+    for name in ("decision105","examples105","boundary105"):
+        together=reach(nodes,triggercuts+name,True)
+        for key in ("2.23/1","2.24/2","2.24/3","2.25/§"):
+            assert points[key] in together,(name,key)
+        assert depositcuts+"decision105" in together and "Obligations.Audit.BookGround.full105" in together,name
+        for lemma in ("testExact","agreesExact","encodeExact","missing","keyExact","elapsed","enabledExact"):
+            assert triggercuts+lemma in together,(name,lemma)
+        if name=="boundary105":
+            for lemma in ("pairs105","forced105","split105","gap105","recover105","identified",
+                          "strictGap","pairExact","splitExact","forced","counted","failed"):
+                assert triggercuts+lemma in together,(name,lemma)
+            assert depositcuts+"findReturn" in together
+    exchanges="Obligations.Audit.BookExchangeCuts."
+    for name in ("decision105","examples105","boundary105"):
+        together=reach(nodes,exchanges+name,True)
+        for key in ("2.24/3","2.25/§","2.26/2","2.26/3"):
+            assert points[key] in together,(name,key)
+        assert triggercuts+"decision105" in together and "Obligations.Audit.BookGround.full105" in together,name
+        for lemma in ("analyze","wholeExact","compatibleExact","rightsAt","lawfulExact","initial","cap",
+                      "exactBound","missed","dominates","limitExact","goods","money"):
+            assert exchanges+lemma in together,(name,lemma)
+        if name=="boundary105":
+            for key in ("2.26/1","2.26/4"):
+                assert points[key] in together,(name,key)
+            for lemma in ("contrast105","risk105","refusal105"):
+                assert exchanges+lemma in together,(name,lemma)
     # Every reported intersection is backed by two paths to the very same name.
     def distance(p,n):
         d=0

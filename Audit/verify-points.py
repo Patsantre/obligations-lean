@@ -475,6 +475,10 @@ if sys.argv[1:] == ["--lean"]:
     imports.add("Audit.BookSharedMatrixComplete")
     imports.add("Audit.BookSolidaryCutsComplete")
     imports.add("Audit.BookRecourseCutsComplete")
+    imports.add("Audit.BookCreditorCutsComplete")
+    imports.add("Audit.BookDepositCutsComplete")
+    imports.add("Audit.BookTriggerCutsComplete")
+    imports.add("Audit.BookExchangeCutsComplete")
     imports.add("Audit.BookCoercionTests")
     imports.add("Audit.BookDiagnosisTest")
     for mod in sorted(imports):
@@ -906,6 +910,17 @@ if sys.argv[1:] == ["--lean"]:
             "BookRecourseCuts.decision105", "BookRecourseCuts.payer105", "BookRecourseCuts.fixed105",
             "BookRecourseCuts.amount105", "BookRecourseCuts.balance105", "BookRecourseCuts.short105",
             "BookRecourseCuts.examples105", "BookRecourseCuts.boundary105",
+            "BookCreditorCuts.decision105", "BookCreditorCuts.broader105", "BookCreditorCuts.gap105",
+            "BookCreditorCuts.balance105", "BookCreditorCuts.separate105",
+            "BookCreditorCuts.examples105", "BookCreditorCuts.boundary105",
+            "BookDepositCuts.decision105", "BookDepositCuts.blocked105", "BookDepositCuts.conflict105",
+            "BookDepositCuts.balance105", "BookDepositCuts.return105", "BookDepositCuts.distribute105",
+            "BookDepositCuts.examples105", "BookDepositCuts.boundary105",
+            "BookTriggerCuts.decision105", "BookTriggerCuts.pairs105", "BookTriggerCuts.forced105",
+            "BookTriggerCuts.split105", "BookTriggerCuts.gap105", "BookTriggerCuts.recover105",
+            "BookTriggerCuts.examples105", "BookTriggerCuts.boundary105",
+            "BookExchangeCuts.decision105", "BookExchangeCuts.refusal105", "BookExchangeCuts.risk105",
+            "BookExchangeCuts.examples105", "BookExchangeCuts.contrast105", "BookExchangeCuts.boundary105",
             "BookAuthorSources.repeated105", "BookAuthorSources.restored105", "BookAuthorSources.incompatible105"]
     print("def reviewedPoints := And.intro", pair(["Obligations.Audit." + n for n in core]),
           pair([proofs[k] for k in out]))

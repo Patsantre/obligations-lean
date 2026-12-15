@@ -197,3 +197,19 @@
 В [снимке по регрессу](BookRecourseCutsScope.tsv) с общим планом связаны 369 теорем. [boundary105](BookRecourseCutsComplete.md) использует 73 выбранные позиции. Впервые подтверждены связи для 2.22/2 и 2.22/3. Позиция 2.22/1 встречалась ранее. Всего подтверждены связи со 127 из 272 позиций. Для 145 позиций такая связь ещё не установлена. Этот показатель отражает зависимости доказательств.
 
 Для сверки выполните `python3 Audit/verify-scope.py ../obligations-lean-materials/verification/recoursecuts/edges.tsv Obligations.Audit.BookRecourseCuts.boundary105 | cmp Audit/BookRecourseCutsScope.tsv -`.
+
+В [снимке по солидарным кредиторам](BookCreditorCutsScope.tsv) с общим планом связаны 372 теоремы. [boundary105](BookCreditorCutsComplete.md) использует 71 выбранную позицию. Впервые подтверждены связи для 2.23/2, 2.23/3 и 2.23/4. Позиция 2.23/1 встречалась ранее. Всего подтверждены связи со 130 из 272 позиций. Для 142 позиций такая связь ещё не установлена. Этот показатель отражает зависимости доказательств.
+
+Для сверки выполните `python3 Audit/verify-scope.py ../obligations-lean-materials/verification/creditorcuts/edges.tsv Obligations.Audit.BookCreditorCuts.boundary105 | cmp Audit/BookCreditorCutsScope.tsv -`.
+
+В [снимке по внесению в депозит](BookDepositCutsScope.tsv) с общим планом связаны 375 теорем. [boundary105](BookDepositCutsComplete.md) использует 78 выбранных позиций. Впервые подтверждена связь для 2.24/3. В одной теореме теперь используются все восемь позиций § 24. Всего подтверждены связи со 131 из 272 позиций. Для 141 позиции такая связь ещё не установлена. Этот показатель отражает зависимости доказательств.
+
+Для сверки выполните `python3 Audit/verify-scope.py ../obligations-lean-materials/verification/depositcuts/edges.tsv Obligations.Audit.BookDepositCuts.boundary105 | cmp Audit/BookDepositCutsScope.tsv -`.
+
+В [снимке по обусловленному исполнению](BookTriggerCutsScope.tsv) с общим планом связаны 379 теорем. [boundary105](BookTriggerCutsComplete.md) использует 77 выбранных позиций. Впервые подтверждена связь для 2.25/§. Всего подтверждены связи со 132 из 272 позиций. Для 140 позиций такая связь ещё не установлена. Этот показатель отражает зависимости доказательств.
+
+Для сверки выполните `python3 Audit/verify-scope.py ../obligations-lean-materials/verification/triggercuts/edges.tsv Obligations.Audit.BookTriggerCuts.boundary105 | cmp Audit/BookTriggerCutsScope.tsv -`.
+
+В [снимке по встречному исполнению](BookExchangeCutsScope.tsv) с общим планом связаны 384 теоремы. [boundary105](BookExchangeCutsComplete.md) использует 81 выбранную позицию. Впервые подтверждены связи для 2.26/1 и 2.26/4. Всего подтверждены связи со 134 из 272 позиций. Для 138 позиций такая связь ещё не установлена. [Разбивка по главам](BookExchangeCutsComplete.md) показывает охват доказательствами.
+
+Для сверки выполните `python3 Audit/verify-scope.py ../obligations-lean-materials/verification/exchangecuts/edges.tsv Obligations.Audit.BookExchangeCuts.boundary105 | cmp Audit/BookExchangeCutsScope.tsv -`.
