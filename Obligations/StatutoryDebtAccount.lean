@@ -109,6 +109,20 @@ def Case.balance [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (c : C
     (cut asOf : Moment) (perform : Item → Nat → Act) : Except Issue (Balance Party Act) :=
   c.balanceWith (fun t => c.atTime t asOf) cut perform
 
+theorem Case.balanceBound [DecidableEq Key] [DecidableEq Party] [DecidableEq Item]
+    (c : Case Key Party Item) (cut asOf : Moment) (perform : Item → Nat → Act)
+    (b : Balance Party Act) (read : c.balance cut asOf perform = .ok b) :
+    b.afterPayments ≤ c.debt.claim.quantity ∧
+    ∀ n, b.recoverable = some n → n ≤ b.afterPayments := by
+  unfold Case.balance Case.balanceWith at read
+  simp only [bind,Except.bind,pure,Except.pure,throw,MonadExceptOf.throw] at read
+  repeat' first | contradiction | split at read
+  all_goals
+    cases read
+    refine ⟨Nat.sub_le ..,?_⟩
+    intro n eq
+    cases eq <;> simp <;> exact Nat.min_le_left ..
+
 theorem Case.balanceIgnoresAssents [DecidableEq Key] [DecidableEq Party] [DecidableEq Item]
     (c : Case Key Party Item) (ordinary : c.consent = .ordinary) (votes : List (Assent Key Party))
     (cut asOf : Moment) (perform : Item → Nat → Act) :

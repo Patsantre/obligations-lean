@@ -1,7 +1,7 @@
 import Obligations.DelayMoney
 import Audit.DatedObservations
 import Audit.DefaultInterestConsistency
-import Audit.PaymentDischargeConsistency
+import Audit.PaymentDirectionConsistency
 import Audit.WireConsistency
 import Audit.ScheduleBalance
 
@@ -409,6 +409,34 @@ theorem PaymentTrace.unique {cut seen a rs x y} (one : PaymentTrace cut seen a r
         (excess.trans excess'.symm) (fun s => (entries s).trans (entries' s).symm)
       cases states
       exact ih tail
+
+/-- Свидетельства распределения всех видимых платежей достаточны для
+проверки представимости долей по ходу одного журнала. -/
+theorem PaymentTrace.representable_inputs {cut seen a rs last}
+    (clock : seen.before cut = false) (trace : PaymentTrace cut seen a rs last) :
+    representable cut a rs := by
+  induction trace with
+  | nil => trivial
+  | future later _ ih => simpa [representable,later] using ih
+  | @entry a r rs next last visible shares out w balances excess entries _ ih =>
+    simp only [representable,visible,Bool.false_eq_true,if_false]
+    have fit : PaymentDischargeConsistency.settlement.admissible (paymentAt cut seen a r) :=
+      ⟨clock,PaymentDirectionConsistency.feasible_of_allows w.1.1⟩
+    refine ⟨fit.2,?_⟩
+    obtain ⟨d,h,_,_⟩ := PaymentDischargeConsistency.credit_exists _ _ _ fit.2
+    have eq := PaymentDischargeConsistency.combined_outcome_unique _ w.1
+      (PaymentDischargeConsistency.posted_witness _ fit d h).1
+    cases eq
+    intro b step
+    change r.order.credit a.remaining r.amount = .ok d at h
+    simp only [post,h,bind,Except.bind,pure,Except.pure,Except.ok.injEq] at step
+    subst b
+    suffices next = ⟨⟨a.remaining.first - d.shares.first,
+        a.remaining.second - d.shares.second⟩, a.unapplied + d.unapplied,
+        fun s => ⟨r.stamp,component d.shares s⟩ :: a.rows s⟩ by
+      rw [← this]
+      exact ih
+    exact same_account (fun s => by cases s <;> exact (balances _).symm) excess entries
 
 private theorem traced_replay (cut seen : Moment) (clock : seen.before cut = false)
     (rs : List Receipt) (a last : Account) (valid : representable cut a rs)

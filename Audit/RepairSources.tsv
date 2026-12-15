@@ -1,0 +1,33 @@
+module	lines	direct dependency
+BookAwardPlan	27	proof
+BookBatchTests	21	statement
+BookDatedBlock	27	statement
+BookDatedPlan	28	definition,proof
+BookDiagnosisPositive	30	definition,proof,statement
+BookDocumentBridge	21	definition,proof,statement
+BookDocumentPlan	22	statement
+BookFillExchangeJoint	21	definition,proof,statement
+BookFillFinalAlias	84,85,108,110	proof
+BookFillFinalProof	21	statement
+BookFillFinalRun	22	definition,proof,statement
+BookFillTillJoint	21	definition,proof,statement
+BookFillWorkJoint	21,53	definition,statement
+BookFillWorkTests	36	statement
+BookIdentityBank	22	proof
+BookIdentityBankView	22	proof
+BookIdentityDelta	22	no direct reference
+BookIdentityLocate	22	statement
+BookIdentityPair	21	definition,statement
+BookLifeScope	28	definition,proof,statement
+BookPortfolioCase	22	definition,statement
+BookRemedyRegisterBalance	23,64	definition,proof
+BookRemedyRegisterRows	9	definition,proof,statement
+BookRepairDefault	8	statement
+BookRepairPaired	23	statement
+BookRepairTransport	31	statement
+BookReplayControl	22	no direct reference
+BookReplayPenalty	22	proof
+BookRepriceScope	29	definition,proof,statement
+BookSettledCases	28	definition,proof
+BookSharedSourcesSheet	30	proof
+BookSourceOrdersSheet	31	definition,proof,statement

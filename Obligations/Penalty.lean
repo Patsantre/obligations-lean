@@ -14,7 +14,7 @@ structure Tariff where
   totalCap : Option Nat := none
   deriving DecidableEq
 
-private def Tariff.scaledAt (t : Tariff) (baseSum : Nat) : Nat :=
+def Tariff.scaledAt (t : Tariff) (baseSum : Nat) : Nat :=
   let amount := t.fine * 10000 + baseSum * t.dailyBps
   t.totalCap.elim amount (fun cap => min amount (cap * 10000))
 
@@ -152,14 +152,14 @@ structure Bounds where
   possible : Nominal
   deriving DecidableEq
 
-private structure Violations where
+structure Violations where
   occurred : Bool
   baseSum : Nat
 
-private def priced (t : Tariff) (v : Violations) : Nominal :=
+def priced (t : Tariff) (v : Violations) : Nominal :=
   .reduced (if v.occurred then t.scaledAt v.baseSum else 0) 10000 (by decide)
 
-private def Incident.bases (b : Incident Id Party) (period : Period) (asOf : Nat)
+def Incident.bases (b : Incident Id Party) (period : Period) (asOf : Nat)
     (includeUnresolved : Bool) : Violations :=
   let last := period.lastDay.elim asOf (min asOf)
   (List.range (last + 1 - period.firstDay)).foldl (init := ⟨false,0⟩) fun acc offset =>

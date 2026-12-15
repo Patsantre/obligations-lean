@@ -96,13 +96,20 @@ private def distinctRows [DecidableEq Key] [DecidableEq V] (rows : List (Key × 
     else unique := (id,v) :: unique
   return unique.reverse
 
+/-- Для одной даты сравниваем установленную сумму и состав оснований.
+Перестановка и повтор основания в записи не меняют содержание вывода. -/
+def Finding.sameConclusion (a b : Finding) : Bool :=
+  a.payableAnyway == b.payableAnyway &&
+    (a.grounds.all (fun g => decide (g ∈ b.grounds)) &&
+     b.grounds.all (fun g => decide (g ∈ a.grounds)))
+
 private def findingAt (facts : List Finding) (asOf : Moment) : Except Issue Finding := do
   let known := facts.filter fun f => byTime f.knownAt asOf
   let mut latest : Option Finding := none
   for f in known do
     if latest.all (fun prior => prior.knownAt.before f.knownAt) then latest := some f
   let some last := latest | throw .findingUnknown
-  if known.any (fun f => f.knownAt = last.knownAt && f != last) then throw .conflictingEvidence
+  if known.any (fun f => f.knownAt = last.knownAt && !f.sameConclusion last) then throw .conflictingEvidence
   return last
 
 private def conductAt [DecidableEq Key] [DecidableEq Party] (f : Variation.File Key Party) (raw : Filing Key Party)
@@ -220,6 +227,19 @@ private def exposureAt [DecidableEq Key] (book : Recovery Party Key) (id : Key)
   let some legitimate := proper | throw .causalAmount
   return ⟨pockets,min after (paid - legitimate)⟩
 
+def restorationRows [DecidableEq Key] (rows : List (Key × Restoration Key)) (asOf : Moment) :=
+  distinctRows (rows.filter fun r => byTime r.2.atTime asOf && r.2.amount > 0)
+
+def reusedReceipt [DecidableEq Key] (credits : List (Key × Restoration Key))
+    (reimbursements : List (Key × Reimbursement Key)) (asOf : Moment) :=
+  credits.any (fun c => reimbursements.any (fun r =>
+    r.1 = c.1 && r.2.amount > 0 && byTime r.2.atTime asOf))
+
+def restoredBy [DecidableEq Key] (credits : List (Key × Restoration Key))
+    (victim : Victim) (head : Head Key) (t : Moment) :=
+  credits.foldl (fun n r =>
+    if r.2.victim = victim && r.2.head = head && byTime r.2.atTime t then n + r.2.amount else n) 0
+
 /-- Оценивается остаток по ст. 375.1 на определённую дату. Самостоятельное
 право поручителя и регресс к нему данным расчётом не устанавливаются. -/
 def assess [DecidableEq Key] [DecidableEq Party] (f : Variation.File Key Party) (m : Recourse Key Party)
@@ -238,12 +258,10 @@ def assess [DecidableEq Key] [DecidableEq Party] (f : Variation.File Key Party) 
   let finding ← findingAt d.findings asOf
   let causes ← finding.grounds.mapM fun b => do return (b,← conductAt f raw b finding.knownAt)
   let empty : Shares := ⟨0,0,0⟩
-  let credits ← distinctRows (d.restored.filter fun r => byTime r.2.atTime asOf && r.2.amount > 0)
+  let credits ← restorationRows d.restored asOf
   if let some reimbursements := m.credits then
-    if credits.any (fun c => reimbursements.any (fun r =>
-      r.1 = c.1 && r.2.amount > 0 && byTime r.2.atTime asOf)) then throw .doubleRecovery
-  let recoveredBy := fun victim head t => credits.foldl (fun n r =>
-    if r.2.victim = victim && r.2.head = head && byTime r.2.atTime t then n + r.2.amount else n) 0
+    if reusedReceipt credits reimbursements asOf then throw .doubleRecovery
+  let recoveredBy := restoredBy credits
   let recovered := fun victim head => recoveredBy victim head asOf
   let mut paymentLoss := empty
   let mut ceiling := none

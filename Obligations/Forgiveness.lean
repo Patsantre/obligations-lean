@@ -165,8 +165,10 @@ private def postMutual [DecidableEq Party] (id : String) (a z : Release Party) (
   let .signed other _ := z.formation | throw .scope
   if date != other || a.main.debtor != z.main.creditor || a.main.creditor != z.main.debtor ||
       a.conditionalOnPayment.isSome || z.conditionalOnPayment.isSome then throw .scope
-  let first ← a.post base cut asOf
-  let second ← z.post base cut asOf
+  -- Обе оговорки образуют одну проводку. Их локальные имена не резервируют
+  -- идентификаторы самостоятельных соглашений в общей книге.
+  let first ← ({a with id} : Release Party).post base cut asOf
+  let second ← ({z with id} : Release Party).post base cut asOf
   let stop := fun status => Result.mk status none (base.throughDate cut)
   if cut.before date then return stop .notYetEffective
   if first.status == .ineffective || second.status == .ineffective then return stop .ineffective

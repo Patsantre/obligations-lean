@@ -110,10 +110,12 @@ private def transferView : Projection (AgreementFile P I) Unit (DebtAssumptionCo
 
 private def caseView : Projection (AgreementFile P I) Unit (File P I) Unit := ⟨AgreementFile.toFile,id⟩
 
-private theorem run_decision (source : Source String P I) (r : Ref String P)
-    (journal : List (ClaimTransfer.Entry String (Posting String P I)))
-    (capacity : String → Option (Capacity String P)) (decideAt : Surety.Moment → Except Problem Decision)
-    (cut : Surety.Moment) (s : Running String P source.claim.quantity) (d : Decision)
+section
+variable [DecidableEq K]
+private theorem run_decision (source : Source K P I) (r : Ref K P)
+    (journal : List (ClaimTransfer.Entry K (Posting K P I)))
+    (capacity : K → Option (Capacity K P)) (decideAt : Surety.Moment → Except Problem Decision)
+    (cut : Surety.Moment) (s : Running K P source.claim.quantity) (d : Decision)
     (ok : source.run r journal capacity decideAt cut = .ok (s,d)) : decideAt cut = .ok d := by
   unfold Source.run at ok
   simp only [bind,Except.bind,pure,Except.pure,throw,MonadExceptOf.throw] at ok
@@ -121,12 +123,14 @@ private theorem run_decision (source : Source String P I) (r : Ref String P)
   cases ok
   assumption
 
-theorem decision_at_cut (f : DebtAssumption.File String P I) (cut known : Surety.Moment)
-    (s : Running String P f.debt.claim.quantity) (d : Decision) (ran : f.atTime cut known = .ok (s,d)) :
+theorem decision_at_cut (f : DebtAssumption.File K P I) (cut known : Surety.Moment)
+    (s : Running K P f.debt.claim.quantity) (d : Decision) (ran : f.atTime cut known = .ok (s,d)) :
     f.agreement.decide f.facts cut known = .ok d := by
   unfold DebtAssumption.File.atTime at ran
   simp only [bind,Except.bind] at ran
   split at ran <;> first | contradiction | exact run_decision f.debt _ _ _ (fun time => f.agreement.decide f.facts time known) cut s d ran
+
+end
 
 def agreementCase (P I : Type) [DecidableEq P] [DecidableEq I] :=
   Composition.model (DebtAssumptionConsistency.model String P) (registeredCase P I) transferView caseView

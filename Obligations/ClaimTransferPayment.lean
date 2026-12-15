@@ -11,7 +11,7 @@ structure Entry (Key E : Type) where
   event : E
   deriving DecidableEq
 
-private def insertRow (r : Entry Key E) : List (Entry Key E) → List (Entry Key E)
+def insertRow (r : Entry Key E) : List (Entry Key E) → List (Entry Key E)
   | [] => [r]
   | x :: xs => if r.time.before x.time then r :: x :: xs else x :: insertRow r xs
 
@@ -249,7 +249,7 @@ theorem AtOld.owedAfterHandover (lot : AtOld) (rule : CollectionRule) (qualified
   simp only [AtOld.owed,AtOld.handOver,AtOld.forwarded,h]
   omega
 
-private def Account.payOriginal (s : Account Key Party originalAmount) (amount : Nat)
+def Account.payOriginal (s : Account Key Party originalAmount) (amount : Nat)
     (forRetained : Option Nat := none) : Account Key Party originalAmount :=
   let next := s.credit amount
   if !s.finding.protectsAssignorNotice then next else
@@ -260,7 +260,7 @@ private def Account.payOriginal (s : Account Key Party originalAmount) (amount :
                     (min next.remaining (lo-assigned),min next.remaining (hi-assigned))
       | none => (lo-applied,min hi next.remaining)}
 
-private def Account.payNamed (s : Account Key Party originalAmount) (amount : Nat)
+def Account.payNamed (s : Account Key Party originalAmount) (amount : Nat)
     (forRetained : Option Nat) : Except Issue (Account Key Party originalAmount) := do
   let (lo,hi) ← s.notifiedPortion
   let offered := amount-forRetained.getD 0

@@ -73,7 +73,7 @@ private def available (balance counterDebt limit : Nat) := min balance (min coun
 private def reduce (b : Amounts) (counterDebt limit : Nat) : Amounts :=
   ⟨b.first - available b.first counterDebt limit,b.second⟩
 
-private def bookAmounts (b : Amounts) (counterDebt limit cash : Nat) (o : Order) (prior : Bool) :
+def bookAmounts (b : Amounts) (counterDebt limit cash : Nat) (o : Order) (prior : Bool) :
     Except Unresolved Balances := do
   let before := if prior then reduce b counterDebt limit else b
   let d ← o.credit before cash

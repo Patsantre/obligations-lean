@@ -90,7 +90,7 @@ private theorem strict_test (t : Moment) (b : Option Moment) :
 /-- Все моменты, по которым календарная часть зачёта различает варианты
 доставки. Срок платежа у Сарбаша требует строгого предшествования. -/
 def postingTests (n : Setoff.Notice P) (d : Discharge.Duty String P) (basis : Moment) :=
-  basis :: d.case.schedule.opens ::
+  basis :: d.case.schedule.opens :: after basis ::
     ((n.activeCalendar d).toOption.getD []).map (fun p => after p.when)
 
 private theorem sums_agree (ps : List Delay.Entry) (f g : Delay.Entry → Bool)
@@ -109,18 +109,22 @@ private theorem eligible_agrees (r : Reading) (n : Setoff.Notice P) (d : Dischar
     eligible r n d basis cut a = eligible r n d basis cut b := by
   have hb := agree basis (.head _)
   have ho := agree d.case.schedule.opens (.tail _ (.head _))
+  have hs : a.any (fun t => !basis.before t) = b.any (fun t => !basis.before t) := by
+    have test := agree (after basis) (.tail _ (.tail _ (.head _)))
+    rw [← strict_test,← strict_test] at test
+    simpa using congrArg Bool.not test
   cases h : n.activeCalendar d with
   | error =>
-    cases term : n.active.term <;> simp [eligible,term,h,hb,ho,Except.mapError,bind,Except.bind]
+    cases term : n.active.term <;> simp [eligible,term,h,hb,ho,hs,Except.mapError,bind,Except.bind]
   | ok ps =>
     have eq (p : Delay.Entry) (hp : p ∈ ps) :
         (!cut.before p.when && (r == .plenum54 || !a.any (fun t => !p.when.before t))) =
         (!cut.before p.when && (r == .plenum54 || !b.any (fun t => !p.when.before t))) := by
-      have test := agree (after p.when) (.tail _ (.tail _ (by
-        simpa only [h,Except.toOption,Option.getD] using List.mem_map_of_mem (fun q : Delay.Entry => after q.when) hp)))
+      have test := agree (after p.when) (.tail _ (.tail _ (.tail _ (by
+        simpa only [h,Except.toOption,Option.getD] using List.mem_map_of_mem (fun q : Delay.Entry => after q.when) hp))))
       simp only [strict_test,test]
     have sums := sums_agree ps _ _ eq 0
-    cases term : n.active.term <;> simp only [eligible,term,h,hb,ho,Except.mapError,bind,Except.bind,pure,Except.pure,sums]
+    cases term : n.active.term <;> simp only [eligible,term,h,hb,ho,hs,Except.mapError,bind,Except.bind,pure,Except.pure,sums]
 
 /-- Для фиксированного заявления список содержит только реально достижимые
 результаты книги, совместимые со всеми указанными возражениями. -/

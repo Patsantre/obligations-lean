@@ -222,18 +222,11 @@ private def Agreement.arrangement (a : Agreement Key Party) : Except Problem (Fi
   | .release => return (.transferred,.replacement)
   | .ordinary => return (.transferred,if a.signers == .creditorAndIncoming then .solidary else .replacement)
 
-private def Agreement.review [DecidableEq Key] [DecidableEq Party] (a : Agreement Key Party) (f : Facts Key Party)
-    (cut asOf : Moment) (statutoryExemption : Bool) : Except Problem Decision := do
-  if asOf.before cut then throw .chronology
-  if f.completeThrough.before asOf then throw .incomplete
+private def Agreement.withStart [DecidableEq Key] [DecidableEq Party] (a : Agreement Key Party) (f : Facts Key Party)
+    (signed cut asOf : Moment) (statutoryExemption : Bool) (next : Moment → Except Problem Decision) :
+    Except Problem Decision := do
   let r := a.ref
-  if r.original == r.creditor || r.original == r.incoming || r.creditor == r.incoming then throw .parties
-  let some signed := a.signed f cut | return {finding := .notAgreed}
   let pending := fun why => Decision.mk why .originalOnly (some signed) none false
-  let (finding,mode) ← a.arrangement
-  if finding != .transferred then return pending finding
-  if let some form := f.form then
-    if let some barrier ← a.checkForm form signed asOf then return pending (.form barrier)
   let mut start := signed
   if a.signers == .debtors && !statutoryExemption then
     let explicit ← a.arrivals f .consentToThisDeal signed cut asOf
@@ -253,12 +246,31 @@ private def Agreement.review [DecidableEq Key] [DecidableEq Party] (a : Agreemen
       if !advance && uncertainAdvance then throw .delivery
       return pending (if advance then .awaitingNotice else .noConsent)
     start := time
+  next start
+
+private def Agreement.finish [DecidableEq Key] [DecidableEq Party] (a : Agreement Key Party) (f : Facts Key Party)
+    (signed cut asOf : Moment) (mode : Mode) (start : Moment) : Except Problem Decision := do
+  let pending := fun why => Decision.mk why .originalOnly (some signed) none false
   let effective := a.notBefore.elim start (ClaimTransfer.Future.later start)
   if cut.before effective then return pending .notYetEffective
   if a.signers == .creditorAndIncoming && mode == .replacement then
     let objections ← a.arrivals f .declineRelease signed cut asOf
     if (← objections.first).isSome then return ⟨.transferred,.solidary,some signed,some effective,true⟩
   return ⟨.transferred,mode,some signed,some effective,false⟩
+
+private def Agreement.review [DecidableEq Key] [DecidableEq Party] (a : Agreement Key Party) (f : Facts Key Party)
+    (cut asOf : Moment) (statutoryExemption : Bool) : Except Problem Decision := do
+  if asOf.before cut then throw .chronology
+  if f.completeThrough.before asOf then throw .incomplete
+  let r := a.ref
+  if r.original == r.creditor || r.original == r.incoming || r.creditor == r.incoming then throw .parties
+  let some signed := a.signed f cut | return {finding := .notAgreed}
+  let pending := fun why => Decision.mk why .originalOnly (some signed) none false
+  let (finding,mode) ← a.arrangement
+  if finding != .transferred then return pending finding
+  if let some form := f.form then
+    if let some barrier ← a.checkForm form signed asOf then return pending (.form barrier)
+  a.withStart f signed cut asOf statutoryExemption (a.finish f signed cut asOf mode)
 
 def Agreement.decide [DecidableEq Key] [DecidableEq Party] (a : Agreement Key Party) (f : Facts Key Party)
     (cut asOf : Moment) := a.review f cut asOf false
@@ -313,21 +325,21 @@ theorem Agreement.ordinary_decision [DecidableEq K] [DecidableEq P] (a : Agreeme
   have no {x y : P} (d : x ≠ y) : (x == y) = false := by simpa using d
   cases pending : cut.before signed
   case true =>
-    simp [Agreement.decide,Agreement.review,current,covered,no oc,no oi,no ci,signatures,pending,
+    simp [Agreement.decide,Agreement.review,Agreement.withStart,Agreement.finish,current,covered,no oc,no oi,no ci,signatures,pending,
       ordinaryOutcome,Id.run,pure,Except.pure,bind,Except.bind]
   case false =>
     cases who : a.signers
     case debtors =>
       cases consent with
       | none =>
-        simp [Agreement.decide,Agreement.review,current,covered,no oc,no oi,no ci,signatures,pending,
+        simp [Agreement.decide,Agreement.review,Agreement.withStart,Agreement.finish,current,covered,no oc,no oi,no ci,signatures,pending,
           ordinaryOutcome,Id.run,who,Agreement.arrangement,clause,form,advance,Agreement.arrivals,msgs,
           Arrivals.first,earliest,pure,Except.pure,bind,Except.bind,List.forIn,List.forIn.loop]
       | some stamp =>
         have seq := ordered stamp rfl
         have self : stamp.before stamp = false := by simp [Moment.before]
         by_cases arrived : cut.before stamp = true
-        · simp [Agreement.decide,Agreement.review,current,covered,no oc,no oi,no ci,signatures,pending,
+        · simp [Agreement.decide,Agreement.review,Agreement.withStart,Agreement.finish,current,covered,no oc,no oi,no ci,signatures,pending,
             ordinaryOutcome,Id.run,who,Agreement.arrangement,clause,form,advance,Agreement.arrivals,msgs,
             Agreement.directConsent,Arrivals.add,arrived,seq,Arrivals.first,earliest,pure,Except.pure,
             bind,Except.bind,List.forIn,List.forIn.loop]
@@ -335,18 +347,18 @@ theorem Agreement.ordinary_decision [DecidableEq K] [DecidableEq P] (a : Agreeme
             simp [Moment.before] at current arrived ⊢
             omega
           cases delayed : cut.before (a.notBefore.elim stamp (ClaimTransfer.Future.later stamp)) <;>
-            simp [Agreement.decide,Agreement.review,current,covered,no oc,no oi,no ci,signatures,pending,
+            simp [Agreement.decide,Agreement.review,Agreement.withStart,Agreement.finish,current,covered,no oc,no oi,no ci,signatures,pending,
               ordinaryOutcome,Id.run,who,Agreement.arrangement,clause,form,advance,Agreement.arrivals,msgs,
               Agreement.directConsent,Arrivals.add,arrived,visible,self,seq,Arrivals.first,earliest,
               pure,Except.pure,bind,Except.bind,List.forIn,List.forIn.loop,delayed] <;> split <;> rfl
     case creditorAndIncoming =>
       cases bc : a.business.creditor <;> cases bo : a.business.original <;>
         cases delayed : cut.before (a.notBefore.elim signed (ClaimTransfer.Future.later signed)) <;>
-        simp [Agreement.decide,Agreement.review,current,covered,no oc,no oi,no ci,signatures,pending,
+        simp [Agreement.decide,Agreement.review,Agreement.withStart,Agreement.finish,current,covered,no oc,no oi,no ci,signatures,pending,
           ordinaryOutcome,Id.run,who,Agreement.arrangement,bc,bo,clause,form,delayed,pure,Except.pure,bind,Except.bind] <;> split <;> rfl
     case three =>
       cases delayed : cut.before (a.notBefore.elim signed (ClaimTransfer.Future.later signed)) <;>
-        simp [Agreement.decide,Agreement.review,current,covered,no oc,no oi,no ci,signatures,pending,
+        simp [Agreement.decide,Agreement.review,Agreement.withStart,Agreement.finish,current,covered,no oc,no oi,no ci,signatures,pending,
           ordinaryOutcome,Id.run,who,Agreement.arrangement,clause,form,delayed,pure,Except.pure,bind,Except.bind] <;> split <;> rfl
 
 /-- Для предварительного согласия отдельно проверяются соглашение должников и
@@ -369,26 +381,26 @@ theorem Agreement.advance_decision [DecidableEq K] [DecidableEq P] (a : Agreemen
   have no {x y : P} (d : x ≠ y) : (x == y) = false := by simpa using d
   cases pending : cut.before signed
   case true =>
-    simp [Agreement.decide,Agreement.review,current,covered,no oc,no oi,no ci,signatures,pending,
+    simp [Agreement.decide,Agreement.review,Agreement.withStart,Agreement.finish,current,covered,no oc,no oi,no ci,signatures,pending,
       ordinaryOutcome,Id.run,pure,Except.pure,bind,Except.bind]
   case false =>
     cases notice with
     | none =>
-      simp [Agreement.decide,Agreement.review,current,covered,no oc,no oi,no ci,signatures,pending,
+      simp [Agreement.decide,Agreement.review,Agreement.withStart,Agreement.finish,current,covered,no oc,no oi,no ci,signatures,pending,
         ordinaryOutcome,Id.run,who,Agreement.arrangement,clause,form,advance,Agreement.arrivals,msgs,
         Advance.live,Option.any,prior,Arrivals.first,earliest,pure,Except.pure,bind,Except.bind,List.forIn,List.forIn.loop]
     | some stamp =>
       have seq := ordered stamp rfl
       have self : stamp.before stamp = false := by simp [Moment.before]
       by_cases arrived : cut.before stamp = true
-      · simp [Agreement.decide,Agreement.review,current,covered,no oc,no oi,no ci,signatures,pending,
+      · simp [Agreement.decide,Agreement.review,Agreement.withStart,Agreement.finish,current,covered,no oc,no oi,no ci,signatures,pending,
           ordinaryOutcome,Id.run,who,Agreement.arrangement,clause,form,advance,Agreement.arrivals,msgs,
           Advance.live,Option.any,prior,Arrivals.add,arrived,seq,Arrivals.first,earliest,pure,Except.pure,
           bind,Except.bind,List.forIn,List.forIn.loop]
       · have visible : known.before stamp = false := by
           simp [Moment.before] at current arrived ⊢
           omega
-        simp [Agreement.decide,Agreement.review,current,covered,no oc,no oi,no ci,signatures,pending,
+        simp [Agreement.decide,Agreement.review,Agreement.withStart,Agreement.finish,current,covered,no oc,no oi,no ci,signatures,pending,
           ordinaryOutcome,Id.run,who,Agreement.arrangement,clause,form,advance,Agreement.arrivals,msgs,
           Advance.live,Option.any,prior,Arrivals.add,arrived,visible,self,seq,Arrivals.first,earliest,pure,Except.pure,
           bind,Except.bind,List.forIn,List.forIn.loop]
@@ -410,5 +422,235 @@ def Agreement.registration [DecidableEq Key] [DecidableEq Party] (a : Agreement 
   if (← a.decide f acquired asOf).finding != .transferred then return .noTransfer
   let some form := f.form | throw .evidence
   (form.facts.registrationAt a.formReference acquired knowledge).mapError Problem.form
+
+namespace Stability
+variable {K P : Type} [DecidableEq K] [DecidableEq P]
+private def preserves (x y : Arrivals) :=
+  x.confirmed = [] → x.possible = [] → y.confirmed = []
+
+private theorem add (x y u v : Arrivals) (sent proved cut l r : Moment) (delivery : Delivery)
+    (time : l.before cut = false) (start : preserves x y)
+    (a : x.add sent delivery proved cut l = .ok u)
+    (b : y.add sent delivery proved cut r = .ok v) : preserves u v := by
+  by_cases late : cut.before sent = true
+  · simp [Arrivals.add,late,pure,Except.pure] at a b
+    subst u v
+    exact start
+  have vis : l.before sent = false := by simp [Moment.before] at time late ⊢; omega
+  by_cases pending : l.before proved = true
+  · simp [Arrivals.add,late,vis,pending,pure,Except.pure,bind,Except.bind] at a
+    subst u
+    simp [preserves]
+  cases delivery <;>
+    simp [Arrivals.add,late,vis,pending,pure,Except.pure,bind,Except.bind,throw,MonadExceptOf.throw] at a b
+  all_goals
+    repeat' first | split at a | split at b
+    all_goals simp [bind,Except.bind] at a b <;> subst_vars <;> simp [preserves] at * <;>
+      first | contradiction | exact start | simp_all
+
+variable (a : Agreement K P) (f : Facts K P) (signed cut l r : Moment)
+
+private def step (m : Message K P) (x : Arrivals) : Except Problem (ForInStep Arrivals) := do
+  let ref := a.ref
+  if m.ref != ref || m.kind != .declineRelease then return .yield x
+  if (m.sender == ref.original && m.recipient == ref.creditor) && !m.sent.before signed then
+    return .yield (← x.add m.sent m.delivery m.provedOn cut l)
+  return .yield x
+
+private theorem eqLoop :
+    a.arrivals f .declineRelease signed cut l =
+      (do let s ← List.forIn.loop (step a signed cut l) f.messages {}
+          pure s) := by
+  rfl
+
+
+private theorem loop (ms : List (Message K P)) (x y u v : Arrivals)
+    (time : l.before cut = false) (start : preserves x y)
+    (left : List.forIn.loop (step a signed cut l) ms x = .ok u)
+    (right : List.forIn.loop (step a signed cut r) ms y = .ok v) : preserves u v := by
+  induction ms generalizing x y with
+  | nil =>
+    simp [List.forIn.loop,pure,Except.pure] at left right
+    subst_vars
+    exact start
+  | cons m ms ih =>
+    rw [List.forIn.loop] at left right
+    by_cases miss : (m.ref != a.ref || m.kind != .declineRelease) = true
+    · simp [step,miss,pure,Except.pure,bind,Except.bind] at left right
+      exact ih x y start left right
+    by_cases valid : ((m.sender == a.ref.original && m.recipient == a.ref.creditor) && !m.sent.before signed) = true
+    · cases p : x.add m.sent m.delivery m.provedOn cut l with
+      | error => simp [step,miss,valid,p,pure,Except.pure,bind,Except.bind] at left
+      | ok s =>
+        cases q : y.add m.sent m.delivery m.provedOn cut r with
+        | error => simp [step,miss,valid,q,pure,Except.pure,bind,Except.bind] at right
+        | ok t =>
+          simp [step,miss,valid,p,q,pure,Except.pure,bind,Except.bind] at left right
+          exact ih s t (add _ _ _ _ _ _ _ _ _ _ time start p q) left right
+    simp [step,miss,valid,pure,Except.pure,bind,Except.bind] at left right
+    exact ih x y start left right
+
+
+private theorem empty (x : Arrivals) (h : x.first = .ok none) :
+    x.confirmed = [] ∧ x.possible = [] := by
+  simp only [Arrivals.first] at h
+  split at h
+  · contradiction
+  rename_i e
+  have eq := Except.ok.inj h
+  have no (xs : List Moment) (m : Moment) :
+      xs.foldl (fun best t => some (Option.elim best t (earlier t))) (some m) ≠ none := by
+    induction xs generalizing m with
+    | nil => simp
+    | cons t _ ih => exact ih _
+  have noneSent : x.confirmed = [] := by
+    cases t : x.confirmed with
+    | nil => rfl
+    | cons m ms =>
+      rw [t] at eq
+      exact False.elim (no ms m eq)
+  refine ⟨noneSent,?_⟩
+  rw [eq] at e
+  cases t : x.possible with
+  | nil => rfl
+  | cons => simp [t,Option.any] at e
+
+private theorem absent (x y : Arrivals)
+    (time : l.before cut = false)
+    (left : a.arrivals f .declineRelease signed cut l = .ok x)
+    (right : a.arrivals f .declineRelease signed cut r = .ok y)
+    (hx : x.first = .ok none) (m : Moment) (hy : y.first = .ok (some m)) : False := by
+  rw [eqLoop] at left right
+  have ll : List.forIn.loop (step a signed cut l) f.messages {} = .ok x := by
+    cases h : List.forIn.loop (step a signed cut l) f.messages {} <;>
+      simp [h,pure,Except.pure,bind,Except.bind] at left <;> exact congrArg Except.ok left
+  have rr : List.forIn.loop (step a signed cut r) f.messages {} = .ok y := by
+    cases h : List.forIn.loop (step a signed cut r) f.messages {} <;>
+      simp [h,pure,Except.pure,bind,Except.bind] at right <;> exact congrArg Except.ok right
+  obtain ⟨u,v⟩ := empty x hx
+  have no := loop a signed cut l r _ {} {} _ _ time (fun _ _ => rfl) ll rr u v
+  simp only [Arrivals.first] at hy
+  rw [no] at hy
+  split at hy <;> simp [earliest] at hy
+
+
+private theorem unpack {α β : Type} {x : Except Problem α} {k : α → Except Problem β} {v : β} :
+    (x >>= k) = .ok v ↔ ∃ z, x = .ok z ∧ k z = .ok v := by
+  cases x <;> simp [bind,Except.bind]
+
+private def result (m : Mode) (d : Decision) :=
+  if (a.signers == .creditorAndIncoming && m == .replacement) then
+    ∃ x t, a.arrivals f .declineRelease signed cut l = .ok x ∧ x.first = .ok t ∧
+      d.mode = (if t.isSome then .solidary else m)
+  else d.mode = m
+
+private theorem thrown {α β : Type} (e : Problem) (k : α → Except Problem β) :
+    (throw e >>= k) = .error e := rfl
+
+private theorem via (k : Moment → Except Problem Decision) (d : Decision)
+    (ok : a.withStart f signed cut l false k = .ok d) (yes : d.finding = .transferred) :
+    ∃ t, k t = .ok d := by
+  simp only [Agreement.withStart,pure_bind,thrown] at ok
+  split at ok
+  case inr => exact ⟨_,ok⟩
+  obtain ⟨x,_,rest⟩ := unpack.mp ok
+  obtain ⟨⟨p,q⟩,_,h⟩ := unpack.mp rest
+  split at h
+  · obtain ⟨y,_,u⟩ := unpack.mp h
+    split at u <;> obtain ⟨t,_,e⟩ := unpack.mp u <;> cases t
+    all_goals first | exact ⟨_,e⟩ | (simp only at e; split at e <;> first | contradiction | (cases e; cases p <;> contradiction))
+  obtain ⟨t,_,e⟩ := unpack.mp h
+  cases t
+  · simp only at e
+    split at e
+    · contradiction
+    cases e
+    cases p <;> contradiction
+  exact ⟨_,e⟩
+
+set_option maxHeartbeats 1500000 in
+private theorem shape (d : Decision) (ok : a.decide f cut l = .ok d)
+    (yes : d.finding = .transferred) :
+    l.before cut = false ∧ ∃ s m, a.signed f cut = some s ∧
+      a.arrangement = .ok (.transferred,m) ∧ result a f s cut l m d := by
+  simp only [Agreement.decide,Agreement.review,pure_bind,thrown] at ok
+  split at ok
+  · contradiction
+  rename_i h
+  refine ⟨Bool.eq_false_iff.mpr h,?_⟩
+  split at ok
+  · contradiction
+  split at ok
+  · contradiction
+  split at ok
+  case h_2 => cases ok; contradiction
+  rename_i s sign
+  obtain ⟨⟨finding,m⟩,arr,ok⟩ := unpack.mp ok
+  split at ok
+  · cases ok
+    simp_all
+  rename_i transferred
+  have eqf : finding = .transferred := by simpa using transferred
+  subst finding
+  refine ⟨s,m,sign,arr,?_⟩
+  have use : a.withStart f s cut l false (a.finish f s cut l m) = .ok d := by
+    split at ok
+    · obtain ⟨z,_,sz⟩ := unpack.mp ok
+      cases z
+      · exact sz
+      cases sz; contradiction
+    exact ok
+  obtain ⟨t,finish⟩ := via a f s cut l _ d use yes
+  simp only [Agreement.finish,pure_bind] at finish
+  split at finish
+  · cases finish; contradiction
+  unfold result
+  split at finish
+  · rename_i test
+    rw [if_pos test]
+    obtain ⟨x,hx,right⟩ := unpack.mp finish
+    obtain ⟨u,hu,last⟩ := unpack.mp right
+    refine ⟨x,u,hx,hu,?_⟩
+    split at last
+    · rename_i b
+      rw [if_pos b]
+      cases last
+      rfl
+    rename_i b
+    rw [if_neg b]
+    cases last
+    rfl
+  rename_i test
+  rw [if_neg test]
+  cases finish
+  rfl
+/-- При фиксированном срезе два положительных решения по одному досье
+    совпадают по режиму перевода, даже при разных датах проверки. -/
+theorem mode_unique (d e : Decision) (left : a.decide f cut l = .ok d)
+    (right : a.decide f cut r = .ok e) (dl : d.finding = .transferred)
+    (er : e.finding = .transferred) : d.mode = e.mode := by
+  obtain ⟨hl,s,m,hs,hm,hd⟩ := shape a f cut l d left dl
+  obtain ⟨hr,t,n,ht,hn,he⟩ := shape a f cut r e right er
+  have st := Option.some.inj (hs.symm.trans ht)
+  have mn := congrArg Prod.snd (Except.ok.inj (hm.symm.trans hn))
+  change m = n at mn
+  subst t n
+  unfold result at hd he
+  split at hd
+  · rename_i test
+    rw [if_pos test] at he
+    obtain ⟨x,u,hx,hu,modeD⟩ := hd
+    obtain ⟨y,v,hy,hv,modeE⟩ := he
+    rw [modeD,modeE]
+    cases u <;> cases v
+    · rfl
+    · exact False.elim (absent a f s cut l r x y hl hx hy hu _ hv)
+    · exact False.elim (absent a f s cut r l y x hr hy hx hv _ hu)
+    rfl
+  rename_i test
+  rw [if_neg test] at he
+  exact hd.trans he.symm
+
+end Stability
 
 end Obligations.DebtAssumption

@@ -164,7 +164,7 @@ private def reviewedOpening (reading : AssignedSetoff.Reading) :=
   AssignedSetoff.assess price (otherBook 12) (suppliedBasis n) n reading
 
 private def bookLeft : AssignedSetoff.Reading → Nat
-  | .sarbash2016 => 60000
+  | .sarbash2016 | .inclusive322 => 60000
   | .plenum54 => 10000
 
 private theorem openingAmounts (reading : AssignedSetoff.Reading) :
@@ -180,7 +180,7 @@ example (reading : AssignedSetoff.Reading) :
       Consistency.Composition.Witness ClaimTransferConsistency.model
         (AssignedOpeningBalance.opening price 60000 (day 14)) prior ∧
       prior.holder = fund ∧ prior.retainedLeft = 40000 ∧ prior.holderLeft = 60000 ∧
-      r.holderRemaining = (match reading with | .sarbash2016 => 60000 | .plenum54 => 10000) := by
+      r.holderRemaining = (match reading with | .sarbash2016 | .inclusive322 => 60000 | .plenum54 => 10000) := by
   intro n
   have present := openingAmounts reading
   have success : ∃ r, reviewedOpening reading = .ok (some r) := by

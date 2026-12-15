@@ -69,7 +69,7 @@ private def place (x : Moment × E) : List (Moment × E) → List (Moment × E)
   | [] => [x]
   | y :: rest => if x.1.before y.1 then x :: y :: rest else y :: place x rest
 
-def Race.atTime [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (race : Race Key Party Item)
+@[nospecialize, noinline] def Race.atTime [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (race : Race Key Party Item)
     (cut asOf : Moment) : Except Problem (Order Key Party) := do
   if asOf.before cut then throw (.bargain .chronology)
   if race.history.register.completeThrough.before asOf then throw (.bargain .incompleteHistory)
@@ -137,7 +137,7 @@ def Order.paymentRisk [DecidableEq Key] [DecidableEq Party] (order : Order Key P
 
 /-- Отрицательный результат по осведомлённости предполагает полный набор
 установленных фактов. Сумма платежа сама по себе не определяет размер убытков. -/
-def Race.riskAt [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (race : Race Key Party Item)
+@[nospecialize, noinline] def Race.riskAt [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (race : Race Key Party Item)
     (receipt : Key) (facts : List (Knowledge Key Party)) (knowledgeCompleteThrough cut asOf : Moment) :
     Except Problem (Option (Risk Key Party)) := do
   if asOf.before cut || race.history.register.completeThrough.before asOf then throw (.bargain .incompleteHistory)
@@ -202,11 +202,11 @@ private def Race.protectedRow [DecidableEq Key] [DecidableEq Party] (race : Race
   let [n] := amounts.eraseDups | throw .debtorEvidence
   return some {row with event := .protectedAtOther first.recipient pay n}
 
-/-- Остаток по исходному требованию у единственного приобретателя. Юридически
-зачтённый платёж другому цессионарию не отражается как фактическая выручка первого. -/
-def Race.positionAt [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (race : Race Key Party Item)
+/-- Выписка победившего цессионария с отдельно установленным эффектом
+платежей другому лицу. Используется и для сверки отдельных проводок. -/
+@[nospecialize, noinline] def Race.adjudicated [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (race : Race Key Party Item)
     (cut asOf : Moment) (facts : List (DebtorFinding Key Party) := []) :
-    Except Problem (Option (Bargain.Position Key Party Item)) := do
+    Except Problem (Option (Bargain.Book Key Party Item)) := do
   let order ← race.atTime cut asOf
   let some first := order.first | return none
   let some offer := race.offers.find? (fun b => b.contract.id == first.deal) | throw .sameDeal
@@ -222,6 +222,15 @@ def Race.positionAt [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (ra
   for row in rows do
     if let some e ← race.protectedRow first named facts row asOf then payments := e :: payments
   let actual := {book with history := {race.history with payments := payments.reverse}}
+  return some actual
+
+/-- Остаток по исходному требованию у единственного приобретателя. Юридически
+зачтённый платёж другому цессионарию не отражается как фактическая выручка первого. -/
+@[nospecialize, noinline] def Race.positionAt [DecidableEq Key] [DecidableEq Party] [DecidableEq Item] (race : Race Key Party Item)
+    (cut asOf : Moment) (facts : List (DebtorFinding Key Party) := []) :
+    Except Problem (Option (Bargain.Position Key Party Item)) := do
+  let some actual ← race.adjudicated cut asOf facts | return none
+  let r := race.right
   return some (← (actual.rightAt r.claim.id cut asOf).mapError Problem.bargain)
 
 end Obligations.ClaimTransfer.Priority

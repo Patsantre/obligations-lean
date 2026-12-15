@@ -177,7 +177,7 @@ private def HistoryFrom.withEnds {source : Delay.Case Key Party} {asOf : Moment}
   ⟨{state.val with ends},fun e mem known => keep e (state.property.1 e mem known) known,
     congrArg (fun c : Delay.Case Key Party => {c with ends}) state.property.2⟩
 
-private def insertEnd [DecidableEq Key] [DecidableEq Party] {prior : Delay.Case Key Party} {asOf : Moment}
+def insertEnd [DecidableEq Key] [DecidableEq Party] {prior : Delay.Case Key Party} {asOf : Moment}
     (state : HistoryFrom prior asOf)
     (id : Key) (when : Moment) (part : Portion) (reason : Delay.EndReason) (yes : Option Bool) :
     Except (Issue Key) (HistoryFrom prior asOf) := do
@@ -218,7 +218,7 @@ private theorem found_entry (p : α → Bool) (xs : List α) (x : α) (found : x
     · subst x
       exact ⟨.head _,h⟩
 
-private theorem insertEnd_confirmed [DecidableEq Key] [DecidableEq Party]
+theorem insertEnd_confirmed [DecidableEq Key] [DecidableEq Party]
     {prior : Delay.Case Key Party} {asOf : Moment} (s out : HistoryFrom prior asOf)
     (id : Key) (when : Moment) (part : Portion) (reason : Delay.EndReason)
     (run : insertEnd s id when part reason (some true) = .ok out) :
@@ -255,10 +255,10 @@ private theorem insertEnd_confirmed [DecidableEq Key] [DecidableEq Party]
           simp at shape
           exact ⟨old,mem,hit.1,hit.2,shape.1.1,shape.1.2,shape.2,known⟩ }
 
-private def HistoryFrom.start (c : Delay.Case Key Party) (asOf : Moment) : HistoryFrom c asOf :=
+def HistoryFrom.start (c : Delay.Case Key Party) (asOf : Moment) : HistoryFrom c asOf :=
   ⟨c,fun _ mem _ => mem,rfl⟩
 
-private def HistoryFrom.compose {source : Delay.Case Key Party} {asOf : Moment}
+def HistoryFrom.compose {source : Delay.Case Key Party} {asOf : Moment}
     (first : HistoryFrom source asOf) (next : HistoryFrom first.val asOf) : HistoryFrom source asOf :=
   ⟨next.val,fun e mem known => next.property.1 e (first.property.1 e mem known) known,
     next.property.2.trans (congrArg (fun c : Delay.Case Key Party => {c with ends := next.val.ends}) first.property.2)⟩
@@ -281,7 +281,7 @@ private theorem Record.confirmedIn_persist [DecidableEq Party] {x : Record Key P
   obtain ⟨part,range,applied⟩ := fact
   exact ⟨part,range,fun yes => (applied yes).persist next⟩
 
-private def Duty.readRow [DecidableEq Key] [DecidableEq Party] (d : Duty Key Party)
+def Duty.readRow [DecidableEq Key] [DecidableEq Party] (d : Duty Key Party)
     (b : Book Key Party) (k : Target Key Party) (asOf : Moment) (rows : List (Record Key Party))
     (x : Record Key Party) (source : Delay.Case Key Party) (same : source.schedule.ref = d.case.schedule.ref) :
     Except (Issue Key) {out : HistoryFrom source asOf // x.confirmedIn d k asOf out.val} := do
@@ -325,7 +325,7 @@ private def Duty.readRow [DecidableEq Key] [DecidableEq Party] (d : Duty Key Par
       c ← insertEnd c p.id x.when p.part reason (if acknowledges then some true else applies)
   return ⟨first.val.compose c,part,rangeRead,fun yes => (first.property yes).persist c⟩
 
-private def Duty.readRows [DecidableEq Key] [DecidableEq Party] (d : Duty Key Party)
+def Duty.readRows [DecidableEq Key] [DecidableEq Party] (d : Duty Key Party)
     (b : Book Key Party) (k : Target Key Party) (asOf : Moment) (rows selected : List (Record Key Party)) :
     (todo : List (Record Key Party)) → (s : HistoryFrom d.case asOf) →
     (∀ x ∈ selected, x ∈ todo ∨ x.confirmedIn d k asOf s.val) →
@@ -502,5 +502,115 @@ def Book.consequence [DecidableEq Key] [DecidableEq Party] (b : Book Key Party) 
   p.validate b
   let some _ := result | throw (.factNeeded p.id)
   return some e.duty
+
+end Obligations.Discharge
+
+namespace Obligations.Discharge
+open Surety (Moment)
+open Subsidiary (Portion)
+open Damages (Issue)
+variable {Key Party : Type} [DecidableEq Key] [DecidableEq Party]
+
+private theorem insertEnd_origin {prior : Delay.Case Key Party} {asOf : Moment}
+    (s out : HistoryFrom prior asOf) (id : Key) (when : Moment) (part : Portion)
+    (reason : Delay.EndReason) (yes : Option Bool)
+    (run : insertEnd s id when part reason yes = .ok out)
+    (e : Delay.EndOfPerformance Key Party) (mem : e ∈ out.val.ends) :
+    e ∈ s.val.ends ∨ (e.id = id ∧ e.when = when ∧ e.part = part ∧ e.reason = reason) := by
+  simp only [insertEnd,pure,Except.pure,bind,Except.bind,throw,MonadExceptOf.throw] at run
+  repeat' first | split at run | contradiction | cases run
+  all_goals first | exact .inl mem | skip
+  all_goals
+    rcases List.mem_cons.mp mem with rfl | m
+    · exact .inr ⟨rfl,rfl,rfl,rfl⟩
+    first | exact .inl m | exact .inl (List.mem_filter.mp m).1
+
+private theorem read_bind {α β : Type} (x : Except (Issue Key) α) (f : α → Except (Issue Key) β) (y : β) :
+    (x >>= f) = .ok y ↔ ∃ z, x = .ok z ∧ f z = .ok y := by
+  cases x <;> simp [bind,Except.bind]
+
+private theorem row_origin (d : Duty Key Party) (b : Book Key Party) (k : Target Key Party)
+    (seen : Moment) (rows : List (Record Key Party)) (x : Record Key Party) (c : Delay.Case Key Party)
+    (same : c.schedule.ref = d.case.schedule.ref) (out) (run : d.readRow b k seen rows x c same = .ok out)
+    (id : Key) (setoff : x.ground = .setoff id) (e : Delay.EndOfPerformance Key Party)
+    (mem : e ∈ out.val.val.ends) :
+    e ∈ c.ends ∨ (e.id = x.id ∧ e.when = x.when ∧ d.range x.extent = .ok e.part ∧ e.reason = .otherDischarge) := by
+  have fail {α β : Type} (err : Issue Key) (f : α → Except (Issue Key) β) :
+      (throw err >>= f) = .error err := rfl
+  have pureStep {α β : Type} (z : α) (f : α → Except (Issue Key) β) :
+      (pure z >>= f) = f z := rfl
+  by_cases conflict : rows.any (fun y => y.id == x.id && x != y) = true
+  · simp only [Duty.readRow,conflict,if_true,fail] at run
+  simp only [Duty.readRow,if_neg conflict,setoff,Bool.false_and,Bool.false_eq_true,if_false,fail,pureStep] at run
+  split at run
+  · contradiction
+  rename_i p range
+  split at run
+  · contradiction
+  rename_i v eq
+  cases run
+  rcases insertEnd_origin _ _ _ _ _ _ _ eq e mem with old | ⟨r,t,h,w⟩
+  · exact .inl old
+  exact .inr ⟨r,t,by rw [h]; exact range,by simpa [setoff] using w⟩
+
+private theorem rows_origin (d : Duty Key Party) (b : Book Key Party) (k : Target Key Party)
+    (seen : Moment) (rows selected todo : List (Record Key Party)) (s : HistoryFrom d.case seen)
+    (all) (out) (run : d.readRows b k seen rows selected todo s all = .ok out)
+    (onlySetoff : ∀ x ∈ todo, ∃ id, x.ground = .setoff id)
+    (e : Delay.EndOfPerformance Key Party) (mem : e ∈ out.val.val.ends) :
+    e ∈ s.val.ends ∨ ∃ x ∈ todo, e.id = x.id ∧ e.when = x.when ∧
+      d.range x.extent = .ok e.part ∧ e.reason = .otherDischarge := by
+  induction todo generalizing s with
+  | nil => rw [Duty.readRows] at run; cases run; exact .inl mem
+  | cons x xs ih =>
+    rw [Duty.readRows] at run
+    obtain ⟨step,h,rest⟩ := (read_bind ..).mp run
+    rcases ih _ _ rest (fun y m => onlySetoff y (.tail _ m)) with prior | ⟨y,m,eq⟩
+    · obtain ⟨id,ground⟩ := onlySetoff x (.head _)
+      rcases row_origin _ _ _ _ _ _ _ _ _ h id ground e prior with old | eq
+      · exact .inl old
+      exact .inr ⟨x,.head _,eq⟩
+    exact .inr ⟨y,.tail _ m,eq⟩
+
+private theorem skipped_loop {α β ε : Type} (f : α → β → Except ε (ForInStep β))
+    (xs : List α) (s : β) (skip : ∀ x ∈ xs, f x s = .ok (.yield s)) :
+    List.forIn.loop f xs s = .ok s := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    rw [List.forIn.loop,skip x (.head _)]
+    exact ih (fun y m => skip y (.tail _ m))
+
+theorem Book.setoff_origin (b : Book Key Party) (k : Target Key Party) (cut seen : Moment)
+    (d : Duty Key Party) (c : Delay.Case Key Party)
+    (found : b.findDuty k = .ok d) (read : b.history k cut seen = .ok c)
+    (onlySetoff : ∀ x ∈ (b.records.filter (fun row => row.target == k && !cut.before row.when)).eraseDups,
+      ∃ id, x.ground = .setoff id)
+    (legs : ∀ p ∈ (b.pacts.filter (fun p => !cut.before p.effective)).eraseDups,
+      p.legs.eraseDups.filter (·.target == k) = [])
+    (e : Delay.EndOfPerformance Key Party) (mem : e ∈ c.ends) :
+    e ∈ d.case.ends ∨
+      ∃ x ∈ (b.records.filter (fun row => row.target == k && !cut.before row.when)).eraseDups,
+        e.id = x.id ∧ e.when = x.when ∧ d.range x.extent = .ok e.part ∧ e.reason = .otherDischarge := by
+  have fail {α β : Type} (err : Issue Key) (f : α → Except (Issue Key) β) :
+      (throw err >>= f) = .error err := rfl
+  have pureStep {α β : Type} (z : α) (f : α → Except (Issue Key) β) :
+      (pure z >>= f) = f z := rfl
+  have okStep {α β : Type} (z : α) (f : α → Except (Issue Key) β) :
+      (Except.ok z >>= f) = f z := rfl
+  simp only [Book.history,found,okStep,Duty.readHistory,Duty.readRecordedHistory,ForIn.forIn,List.forIn] at read
+  cases h : seen.before cut <;> cases g : d.case.schedule.completeThrough.before cut <;>
+    simp only [h,g,if_true,Bool.false_eq_true,if_false,fail,pureStep] at read
+  all_goals first | contradiction | skip
+  simp (disch := intro p m; simp only [legs p m,List.isEmpty,if_true,pure,Except.pure]) only
+    [skipped_loop (xs := (b.pacts.filter (fun p => !cut.before p.effective)).eraseDups),okStep] at read
+  generalize eq : Duty.readRows d b k seen _ _ _ _ _ = v at read
+  cases v with
+  | error => contradiction
+  | ok s =>
+    have same : {s.val.val with schedule := {s.val.val.schedule with completeThrough := cut}} = c :=
+      Except.ok.inj read
+    rw [← same] at mem
+    exact rows_origin _ _ _ _ _ _ _ _ _ _ eq onlySetoff e mem
 
 end Obligations.Discharge

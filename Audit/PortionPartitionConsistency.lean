@@ -352,11 +352,11 @@ theorem union_membership (p : Portion) (cuts : List Portion) (u : Nat) (inside :
     have off : use x = false := same.trans active
     simp [selected,eq,off] at h
 
-private def unitSum (f : Nat → Nat) (lo : Nat) : Nat → Nat
+def unitSum (f : Nat → Nat) (lo : Nat) : Nat → Nat
   | 0 => 0
   | n+1 => unitSum f lo n + f (lo+n)
 
-private theorem unitSum_piece (q : Portion) (lo n : Nat) :
+theorem unitSum_piece (q : Portion) (lo n : Nat) :
     unitSum (fun u => if q.has u then 1 else 0) lo n =
       min (lo+n) q.hi - max lo q.lo := by
   induction n with
@@ -422,7 +422,7 @@ private theorem piece_origin (p : Portion) (cuts : List Portion) (use : Nat → 
   rw [pieces_collect] at mem
   exact (hasOrigin ps [] mem).resolve_left (by simp)
 
-private theorem pieces_limits (p : Portion) (cuts : List Portion) (use : Nat → Bool)
+theorem pieces_limits (p : Portion) (cuts : List Portion) (use : Nat → Bool)
     (q : Portion) (mem : q ∈ p.pieces cuts use) : p.lo ≤ q.lo ∧ q.hi ≤ p.hi := by
   obtain ⟨x,hx,lt,rfl⟩ := piece_origin p cuts use q mem
   refine ⟨?_, stop_le _ _ _⟩
@@ -489,7 +489,7 @@ private theorem unitSum_congr (f g : Nat → Nat) (lo n : Nat)
   | succ n ih =>
     rw [unitSum,unitSum,ih (fun u h k => same u h (by omega)),same (lo+n) (by omega) (by omega)]
 
-private theorem covered_exact (p : Portion) (xs : List Portion) :
+theorem covered_exact (p : Portion) (xs : List Portion) :
     p.covered xs = unitSum (fun u => if xs.any (·.has u) then 1 else 0) p.lo (p.hi-p.lo) := by
   unfold Portion.covered
   rw [counted_exact _ p 0 (pieces_limits p xs _),Nat.zero_add]

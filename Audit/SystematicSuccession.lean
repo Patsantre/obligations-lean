@@ -148,15 +148,15 @@ private theorem ok_of_toOption {r : Except ε α} {value : α}
 
 example : secondAssignment .plenum54 12 "банк" = .ok (some (45, 15, 60)) := by
   apply ok_of_toOption
-  native_decide
+  rfl
 example : secondAssignment .sarbash2016 12 "банк" = .ok (some (45, 75, 0)) := by
   apply ok_of_toOption
-  native_decide
+  rfl
 example : secondAssignment .sarbash2016 8 "банк" = .ok (some (45, 15, 60)) := by
   apply ok_of_toOption
-  native_decide
+  rfl
 example : secondAssignment .sarbash2016 8 "фонд" = .ok (some (45, 75, 0)) := by
   apply ok_of_toOption
-  native_decide
+  rfl
 
 end Obligations.Audit.SystematicSuccession

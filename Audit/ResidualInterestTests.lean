@@ -316,7 +316,7 @@ theorem complete :
     balances h two t 12 = .ok ⟨3,12,7⟩ := by
   exact ⟨⟨by decide,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩,rfl,rfl⟩
 
-private def exactQuery (p d total : Nat) (interest : Nat := 3) : MeasuredSearch.Query where
+def exactQuery (p d total : Nat) (interest : Nat := 3) : MeasuredSearch.Query where
   request := ⟨request.cut,request.known,⟨fun x => x = p,fun y => y = d,fun _ => True,False,by
     unfold NatInterval; exact ⟨by intros; omega,by intros; omega,by intros; trivial⟩⟩⟩
   limits := ⟨fun i => i = interest,fun v => v = total,by
@@ -364,7 +364,7 @@ private def worker := act "A" "работник" .employee
 private def other := act "B" "исполнитель" (.thirdParty .creditorKnewOrShouldKnow)
 private def facts : Responsibility.Facts String :=
   {wrongful := yes,inBusiness := no,grade := some (⟨1,0⟩,.ordinaryNegligence)}
-private def src : EpisodeSource.Source String String :=
+def src : EpisodeSource.Source String String :=
   ⟨⟨h.ref,fun _ => facts,none⟩,worker,[other],f,h,tariff,t⟩
 private def changed (v : Responsibility.Facts String) :=
   {src with claim := {src.claim with factsAt := fun _ => v}}

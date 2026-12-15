@@ -200,7 +200,7 @@ inductive PairedRecords (base : List (Record String Party)) :
          ⟨passive,key,m.effective,.part m.passivePart,.decided true known,.setoff m.declaration⟩ :: rows)
         (m :: ms)
 
-private structure Working (base : Book String Party) (stamp : Moment) extends Result Party where
+structure Working (base : Book String Party) (stamp : Moment) extends Result Party where
   paired : PairedRecords base.records book.records entries
   context : book = {base with records := book.records}
   dated : asOf = stamp
@@ -599,18 +599,20 @@ private def firstUnits (xs : List Portion) (limit : Nat) : List Portion := Id.ru
 /-- Какой объём был бы доступен, если в один и тот же момент первым
 оказался зачёт. Отдельно сохраняем наступление срока и возникновение долга. -/
 private def withoutConcurrent [DecidableEq Party] (c : Delay.Case String Party) (b : Book String Party)
-    (posted : List Match) (when : Moment) : Option (Delay.Case String Party) := Id.run do
+    (posted : List Match) (when : Moment) (orderedPayments : Bool) : Option (Delay.Case String Party) := Id.run do
   let fromHere := fun (e : Delay.EndOfPerformance String Party) => b.records.any (fun row =>
     row.target == Target.ofRef e.ref && row.id == e.id && posted.any (fun m =>
       m.decision == when && row.ground == .setoff m.declaration))
-  let payments := c.schedule.paid.filter (fun p => p.when != when || p.amount == 0)
+  let payments := if orderedPayments then c.schedule.paid else c.schedule.paid.filter (fun p => p.when != when || p.amount == 0)
   let ends := c.ends.filter (fun e => e.ref != c.schedule.ref || e.when != when || fromHere e)
   if payments.length == c.schedule.paid.length && ends.length == c.ends.length then return none
   return some {c with schedule := {c.schedule with paid := payments},ends}
 
 /-- Складываем только части, сохранявшиеся при действии заявления. Поэтому
 более ранние платежи сохраняются даже при обратном действии зачёта. -/
-private def Stage.post [DecidableEq Party] (s : Stage Party) {base : Book String Party} {stamp : Moment} (r : Working base stamp) (asOf : Moment) :
+-- В отдельной реконструкции все платежи в этот момент уже упорядочены
+-- относительно решения. В книгу включаются только предшествующие платежи.
+def Stage.postWithOrder (orderedPayments : Bool) [DecidableEq Party] (s : Stage Party) {base : Book String Party} {stamp : Moment} (r : Working base stamp) (asOf : Moment) :
     Except (Issue String) (Working base stamp) := do
   let n := s.notice
   let used := r.applied n.id
@@ -624,8 +626,8 @@ private def Stage.post [DecidableEq Party] (s : Stage Party) {base : Book String
   let passiveBefore := portionUnits ys
   let intended := size xs ys
   let left := intended
-  let ca := withoutConcurrent a r.book r.entries s.decision
-  let cp := withoutConcurrent p r.book r.entries s.decision
+  let ca := withoutConcurrent a r.book r.entries s.decision orderedPayments
+  let cp := withoutConcurrent p r.book r.entries s.decision orderedPayments
   if ca.isSome || cp.isSome then
     let beforeA ← ca.elim (pure xs) (fun c => c.openParts s.active s.decision asOf)
     let beforeP ← cp.elim (pure ys) (fun c => c.openParts s.passive s.decision asOf)
@@ -669,6 +671,10 @@ private def Stage.post [DecidableEq Party] (s : Stage Party) {base : Book String
     let after ← history.position part s.decision asOf
     if after.outstanding+intended != before then throw .chronology
   return out
+
+def Stage.post [DecidableEq Party] (s : Stage Party) {base : Book String Party} {stamp : Moment} (r : Working base stamp) (asOf : Moment) :
+    Except (Issue String) (Working base stamp) :=
+  s.postWithOrder false r asOf
 
 private def overlap (a b : Portion) : Bool := max a.lo b.lo < min a.hi b.hi
 
@@ -770,7 +776,7 @@ theorem byDecision_count (xs : List (Stage Party)) (select : Stage Party → Boo
     rw [count,ih]
     cases h : select x <;> simp [List.filter,h,Nat.add_comm]
 
-private def collectStages [DecidableEq Party] (b : Book String Party) (declarations : List (Notice Party))
+def collectStages [DecidableEq Party] (b : Book String Party) (declarations : List (Notice Party))
     (holder : Notice Party → Party) (asOf : Moment) : Except (Issue String) (List (Stage Party)) := do
   let notices := declarations.eraseDups
   let ids := notices.map (·.id)
@@ -962,7 +968,7 @@ private theorem checkConcurrent_all [DecidableEq Party] {base : Book String Part
       · contradiction
       · exact False.elim (no_return_to_date s t u date (all t (.head _)) (head u rest) same)
 
-private def PostedInSequence [DecidableEq Party] {base : Book String Party} {stamp : Moment} (asOf : Moment) :
+def PostedInSequence [DecidableEq Party] {base : Book String Party} {stamp : Moment} (asOf : Moment) :
     List (Stage Party) → Working base stamp → Working base stamp → Prop
   | [],start,last => start = last
   | s :: tail,start,last => ∃ next, s.post start asOf = .ok next ∧
@@ -1113,6 +1119,85 @@ theorem evaluate_replays [DecidableEq Party] (b : Book String Party) (ns : List 
 def postAssigned [DecidableEq Party] (b : Book String Party) (n : Notice Party) (holder : Party) (asOf : Moment) :=
   evaluateFor b [n] (fun _ => holder) asOf
 
+theorem postAssigned_replays [DecidableEq Party] (b : Book String Party) (n : Notice Party) (holder : Party)
+    (asOf : Moment) (out : Result Party) (run : postAssigned b n holder asOf = .ok out) :
+    ∃ raw, collectStages b [n] (fun _ => holder) asOf = .ok raw ∧ Chronological (byDecision raw) ∧
+      (∀ select, ((byDecision raw).filter select).length = (raw.filter select).length) ∧
+      ReplayedInOrder b [n] asOf (byDecision raw) out := by
+  let start := startWorking (startingBook b [n] asOf) asOf
+  cases plan : collectStages b [n] (fun _ => holder) asOf with
+  | error err =>
+    simp [postAssigned,evaluateFor,evaluatePaired,plan,bind,Except.bind,Except.map] at run
+  | ok raw =>
+    refine ⟨raw,rfl,byDecision_ordered _,byDecision_count _,?_⟩
+    cases checked : runSchedule asOf (byDecision raw) start with
+    | error err => simp [postAssigned,evaluateFor,evaluatePaired,plan,← show start = _ from rfl,checked,bind,Except.bind,Except.map] at run
+    | ok last =>
+      have chain := runSchedule_replay _ _ _ _ (byDecision_ordered raw) checked
+      refine ⟨last,chain,?_⟩
+      simpa [postAssigned,evaluateFor,evaluatePaired,plan,← show start = _ from rfl,checked,
+        bind,Except.bind,Except.map] using run
+
+private theorem concurrent_of_ties [DecidableEq Party] {base : Book String Party} {stamp : Moment}
+    (s : Stage Party) (ts : List (Stage Party)) (out next : Working base stamp) (asOf : Moment)
+    (ties : TiesAgree s ts out next asOf) : checkConcurrent s out next asOf ts = .ok () := by
+  induction ts with
+  | nil => rfl
+  | cons t ts ih =>
+    have tail := ih (fun u m => ties u (.tail _ m))
+    by_cases date : t.decision = s.decision
+    · by_cases id : t.notice.id = s.notice.id
+      · simp [checkConcurrent,date,id,tail,bind,Except.bind,pure,Except.pure]
+      cases overlap : shared s t with
+      | false => simp [checkConcurrent,date,overlap,tail,bind,Except.bind,pure,Except.pure]
+      | true =>
+        obtain ⟨ab,mid,ba,x,y,z,same⟩ := ties t (.head _) date id overlap
+        have pair : checkPair s t out next asOf = .ok () := by
+          simp [checkPair,x,y,z,same,bind,Except.bind,pure,Except.pure]
+        simp [checkConcurrent,date,id,overlap,pair,tail,bind,Except.bind,pure,Except.pure]
+    · simp [checkConcurrent,date,pure,Except.pure]
+
+private theorem schedule_of_posted [DecidableEq Party] {base : Book String Party} {stamp : Moment}
+    (asOf : Moment) (xs : List (Stage Party)) (start last : Working base stamp)
+    (steps : PostedInSequence asOf xs start last) : runSchedule asOf xs start = .ok last := by
+  induction xs generalizing start with
+  | nil => exact congrArg Except.ok steps
+  | cons s xs ih =>
+    obtain ⟨next,h,ties,rest⟩ := steps
+    simp [runSchedule,h,concurrent_of_ties _ _ _ _ _ ties,ih next rest,bind,Except.bind]
+
+private theorem evaluateFor_of_steps [DecidableEq Party] (b : Book String Party) (ns : List (Notice Party))
+    (holder : Notice Party → Party) (asOf : Moment) (out : Result Party) (raw : List (Stage Party))
+    (plan : collectStages b ns holder asOf = .ok raw)
+    (steps : ReplayedInOrder b ns asOf (byDecision raw) out) : evaluateFor b ns holder asOf = .ok out := by
+  obtain ⟨last,h,rfl⟩ := steps
+  simp [evaluateFor,evaluatePaired,plan,bind,Except.bind,schedule_of_posted _ _ _ _ h,Except.map]
+
+/-- Для успешного расчёта достаточно провести полученные этапы по порядку,
+включая проверку совместимости совпадающих по времени заявлений. -/
+theorem evaluate_iff_steps [DecidableEq Party] (b : Book String Party) (ns : List (Notice Party))
+    (asOf : Moment) (out : Result Party) :
+    evaluate b ns asOf = .ok out ↔ ∃ raw, noticeStages b ns asOf = .ok raw ∧
+      ReplayedInOrder b ns asOf (byDecision raw) out := by
+  constructor
+  · intro run
+    obtain ⟨xs,h,_,_,steps⟩ := evaluate_replays b ns asOf out run
+    exact ⟨xs,h,steps⟩
+  · rintro ⟨xs,h,steps⟩
+    exact evaluateFor_of_steps b ns (fun n => n.passive.target.creditor) asOf out xs h steps
+
+theorem postAssigned_iff_steps [DecidableEq Party] (b : Book String Party) (n : Notice Party)
+    (holder : Party) (asOf : Moment) (out : Result Party) :
+    postAssigned b n holder asOf = .ok out ↔
+      ∃ raw, collectStages b [n] (fun _ => holder) asOf = .ok raw ∧
+        ReplayedInOrder b [n] asOf (byDecision raw) out := by
+  constructor
+  · intro run
+    obtain ⟨xs,h,_,_,steps⟩ := postAssigned_replays b n holder asOf out run
+    exact ⟨xs,h,steps⟩
+  · rintro ⟨xs,h,steps⟩
+    exact evaluateFor_of_steps b [n] (fun _ => holder) asOf out xs h steps
+
 /-- Исходная часть книги после удаления прежних проводок пересчитываемых
 заявлений. Все новые записи образуют пары в обратном порядке журнала. -/
 def Result.PairedToSource [DecidableEq Party] (out : Result Party) (b : Book String Party)
@@ -1151,6 +1236,20 @@ theorem postAssigned_paired [DecidableEq Party] (b : Book String Party) (n : Not
     (seen : Moment) (out : Result Party) (run : postAssigned b n holder seen = .ok out) :
     out.PairedToSource b [n] := (evaluateFor_paired b [n] _ seen out run).1
 
+/-- В том числе при ином адресате сохраняются дата и все данные
+исходной книги за исключением пересчитанных проводок. -/
+theorem postAssigned_frame [DecidableEq Party] (b : Book String Party) (n : Notice Party)
+    (holder : Party) (seen : Moment) (out : Result Party)
+    (run : postAssigned b n holder seen = .ok out) :
+    out.asOf = seen ∧ out.book = {b.throughDate seen with records := out.book.records} := by
+  refine ⟨?_,(evaluateFor_paired b [n] (fun _ => holder) seen out run).2⟩
+  cases h : evaluatePaired b [n] (fun _ => holder) seen with
+  | error e => simp [postAssigned,evaluateFor,h,Except.map] at run
+  | ok certified =>
+    simp [postAssigned,evaluateFor,h,Except.map] at run
+    subst out
+    exact certified.dated
+
 theorem withoutNotice [DecidableEq Party] (b : Book String Party) (asOf : Moment) :
     (evaluate b [] asOf).map Result.entries = .ok [] := by rfl
 
@@ -1173,6 +1272,25 @@ theorem barredNotice [DecidableEq Party] (b : Book String Party) (n : Notice Par
       simp [evaluate,evaluateFor,evaluatePaired,Working.finish,collectStages,runSchedule,startWorking,startingBook,Notice.stages,delivery,time,bar,byDecision,List.eraseDups,
         List.eraseDups.loop,bind,Except.bind,pure,Except.pure,Except.map,List.foldr,
         List.find?,List.filter,List.any,Option.any] <;> rfl
+
+/-- Приобретатель может отличаться от исходного кредитора. Истечение
+давности активного требования запрещает проводку при любом адресате. -/
+theorem barredAssigned [DecidableEq Party] (b : Book String Party) (n : Notice Party)
+    (holder : Party) (asOf : Moment)
+    (expired : n.active.limitationExpired.atTime asOf = some true) :
+    (postAssigned b n holder asOf).map Result.entries = .ok [] := by
+  have bar : n.permittedFor holder asOf = some false := by
+    simp [Notice.permittedFor,expired,Delay.together]
+  cases delivery : n.delivered with
+  | none =>
+    simp [postAssigned,evaluateFor,evaluatePaired,Working.finish,collectStages,runSchedule,startWorking,
+      startingBook,Notice.stages,delivery,byDecision,List.eraseDups,List.eraseDups.loop,
+      bind,Except.bind,pure,Except.pure,Except.map,List.foldr,List.find?,List.filter,List.any,Option.any]
+  | some t =>
+    cases time : asOf.before t <;>
+      simp [postAssigned,evaluateFor,evaluatePaired,Working.finish,collectStages,runSchedule,startWorking,
+        startingBook,Notice.stages,delivery,time,bar,byDecision,List.eraseDups,List.eraseDups.loop,
+        bind,Except.bind,pure,Except.pure,Except.map,List.foldr,List.find?,List.filter,List.any,Option.any] <;> rfl
 
 /-- При повторном расчёте исходная книга очищается от старых проводок по
 каждому рассматриваемому заявлению, в том числе по отклонённому. -/
@@ -1301,5 +1419,18 @@ def allocateTwo [DecidableEq Party] (b : Book String Party) (n : Notice Party) (
       out ← (current.post out asOf).mapError AllocationIssue.history
     if out.applied n.id != limit then throw (.history .chronology)
   return out.finish
+
+
+/-- Пересчёт определяется книгой после снятия старых записей по всем
+перечисленным идентификаторам. Сохраняется и точная ошибка расчёта. -/
+theorem evaluate_clean [DecidableEq Party] (b c : Book String Party) (ns : List (Notice Party))
+    (seen : Moment) (h : sourceBook b (ns.eraseDups.map (·.id)) =
+      sourceBook c (ns.eraseDups.map (·.id))) :
+    evaluate b ns seen = evaluate c ns seen := by
+  have stages : noticeStages b ns seen = noticeStages c ns seen := by
+    simp only [noticeStages,collectStages,h]
+  unfold noticeStages at stages
+  unfold evaluate evaluateFor evaluatePaired startingBook
+  rw [stages,h]
 
 end Obligations.Setoff

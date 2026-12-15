@@ -143,7 +143,7 @@ def subdivision [DecidableEq K] [DecidableEq P] (c : Case K P) (p : Portion) (cu
   ((c.ends.filter (fun e => e.ref == c.schedule.ref && side.reached cut e.when)).map (·.part) ++
     c.interruptions.map (·.part)) (fun _ => true)
 
-private theorem position_bound [DecidableEq K] [DecidableEq P] (c : Case K P) (q : Portion)
+theorem position_bound [DecidableEq K] [DecidableEq P] (c : Case K P) (q : Portion)
     (cut seen : Moment) (side : Side) (restorable : Bool) (v : Position)
     (run : c.position q cut seen side restorable = .ok v) : v.outstanding ≤ q.hi-q.lo := by
   cases h : c.boundedPosition q cut seen side restorable with

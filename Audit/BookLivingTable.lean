@@ -1,0 +1,102 @@
+import Audit.BookLivingLink
+namespace Obligations.Audit.BookLiving
+open BookYield
+open BookFX
+open BookSite
+open BookEarly
+open BookPayer Consistency.Composition
+open BookReceipt
+open BookTerms
+open BookRanks
+open BookCoercion
+open PerformanceInKind BookFill BookFill.ChargeTests BookReadings
+open Surety BookReadings BookSanctionTests BookChronology PerformanceActors Consistency
+open BookPaymentLiabilityTests (c)
+open BookCashBankTests (L over snd2 award2 rates check2)
+local notation "Q" => ctx BookSanctionTests.policy
+local notation "G" => securityBlock String
+local notation "P" => snd2.suspension.get (by rfl)
+set_option maxRecDepth 8192
+set_option maxHeartbeats 3500000
+
+local notation "H" => combineSource (guarantee String) (priceBlock String) (distinctPrice String)
+  (guaranteeSource (L over) "кандидат" snd2.review P) (priceSource invoice true 50)
+
+open BookCashContractTests (j)
+local notation "M" => successionBlock String
+local notation "N" => combineSource G (pathBlock String) (pathApart String) H (pathRows continued invoice j)
+local notation "J" => pluralBlock groupCase
+local notation "Y" => combineSource M (groupBlock groupCase) (groupApart groupCase) N (groupSource groupCase)
+local notation "Z" => workBundle groupCase
+variable (mode : Reading)
+local notation "U" => combineSource J (workBlock String) (workApart groupCase) Y (workSource (job mode))
+
+local notation "E" => exchangeBundle groupCase
+local notation "O" => combineSource Z (exchangeBlock String) (exchangeApart groupCase) U (exchangeSource returned)
+local notation "K" => tillBundle groupCase counter
+local notation "C" => combineSource E (tillBlock counter) (tillApart groupCase counter) O (tillSource counter)
+
+open PersonalLiquidationConsistency (Sequence)
+open BookSuretyPayment
+variable (part objected intact yes : Bool) (seq : Sequence)
+local notation "F" => finish part objected intact yes seq
+local notation "T" => Block.add K C (closeRows F K (till_last groupCase counter))
+variable (delta : Int)
+local notation "A" => withBank BookBankGap.actual (some delta) T
+local notation "S" => withTitle limited splitSale provedIV 5 endDate enteredIV paidIV A
+local notation "D" => rest (BookReadings.Terms.mk none IndependentGuarantee.AssignmentClause.prohibited) (plus limited 1500 100 c (withCharges limited Q
+  (withOffset Q (some 16) 40 (withActor Q staff (evidence true) none
+    (withBond limited ordinary (receive cappedOut 5 splitSale) both 1200 (withIV limited 1500 endDate splitSale provedIV S))))))
+local notation "R" => refsAt (location limited endDate 8 D)
+local notation "W" => whole limited (receive cappedOut 5 splitSale) 1500 1500 100 endDate 8 0 D
+
+open PerformanceTerm
+variable (xs : List Row) (calendars : Calendar → Prop) (variants : TimingOfSale.EarlyPolicy → Bool → Prop)
+
+variable (routes : BankPayment.Wire Nat String → WireConsistency.Reading → Prop)
+variable (casesFX : Scenario → Prop)
+variable (f : Facts)
+variable (levels : Levels → Prop)
+def indexedBook :=
+  BookClock.uniformDates mode part objected intact yes seq delta xs calendars ∧
+  ∃ (ans : Block.values K) (z : FinalAnswers String),
+    Block.solved ⟨none,.prohibited⟩ sarbash K C ans ∧
+    finalSolved F ⟨none,.prohibited⟩ sarbash z ∧ finalLaw F sarbash z ∧
+    finalBalance F counter (fun i => ans (.inl (.inl (.inr i)))) (fun i => ans (.inr i)) z ∧
+    checkedWork mode (fun i => ans (.inl (.inl (.inr i)))) ∧
+    wireReport (fun i => ans (.inr i)) ∧ noticeReport (fun i => ans (.inl (.inr i))) ∧
+    cashReport (fun i => ans (.inr i)) ∧
+    payerReport (fun i => ans (.inr i)) ∧
+    (∀ p safe, variants p safe → ∀ cal, cal = {} ∨ calendars cal →
+      Witness EarlyPerformanceConsistency.early (testAt cal p safe) (ans (.inr .early))) ∧
+    (∀ w r, routes w r → Witness WireConsistency.bank (exampleAt w r) (ans (.inr .wire))) ∧
+    (∀ s, casesFX s → compatible (fun i => ans (.inr i)) s) ∧
+    Witness UseInterestConsistency.period (assess f) (ans (.inr .use)) ∧
+    (∀ l, levels l → Witness MaintenanceConsistency.maintenance (BookLiving.changed l) (z .support)) ∧
+    ∃ r q, recorded (ledger mode) (ans (.inl (.inl (.inr .priority)))) r ∧
+      matchesRows 8 (r::xs) q ∧
+      q.claims.total + BookRanks.total Row.paid (r::xs) = 8 + BookRanks.total Row.opening (r::xs)
+
+
+
+theorem indexedBook105 :
+    indexedBook mode part objected intact yes seq delta xs calendars variants routes casesFX f levels ↔
+      (
+      (
+      (
+      ((((0 ≤ delta ∧ delta ≤ 30) ∧ BookRanks.total Row.promised xs ≤ 3) ∧
+         (∀ cal, calendars cal → 1 ∉ cal.closedDays ∧ 4 ∉ cal.closedDays)) ∧
+         (∀ p safe, variants p safe → p.permits = false ∧ safe = true)) ∧
+      (∀ w r, routes w r → w.creditorOffice = "Москва" ∧
+        WireConsistency.legalDay w r = some (some 1)) ) ∧
+      (∀ s, casesFX s → matchesCounter s)) ∧ fits f) ∧ (∀ l, levels l → preserves l) := by
+  rw [← pricedUse105]
+  constructor
+  · rintro ⟨v,ans,z,sol,fin,law,bal,work,wire,notice,cash,payer,check,bank,fx,interest,support,extra⟩
+    refine ⟨⟨v,ans,z,sol,fin,law,bal,work,wire,notice,cash,payer,check,bank,fx,interest,extra⟩,?_⟩
+    exact fun l hl => (BookLiving.shared part objected intact yes seq z fin law l).mp (support l hl)
+  rintro ⟨⟨v,ans,z,sol,fin,law,bal,work,wire,notice,cash,payer,check,bank,fx,interest,extra⟩,support⟩
+  refine ⟨v,ans,z,sol,fin,law,bal,work,wire,notice,cash,payer,check,bank,fx,interest,?_,extra⟩
+  exact fun l hl => (BookLiving.shared part objected intact yes seq z fin law l).mpr (support l hl)
+
+end Obligations.Audit.BookLiving

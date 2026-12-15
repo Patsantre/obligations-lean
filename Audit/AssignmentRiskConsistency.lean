@@ -111,4 +111,25 @@ theorem risk_realizable : JointlyRealizable (model K P I) := by
 
 theorem risk_compatible : Compatible (model K P I) := joint_implies_compatible _ risk_realizable
 
+theorem admissible_of_result (h : History K P I) (paid known : Surety.Moment) (r : Risk K P)
+    (got : (Order.mk (some h.first) h.laterGrants).paymentRisk h.right h.assignor h.payment
+      paid h.facts h.complete known = .ok (some r)) :
+    (model K P I).admissible ⟨h,paid,known,()⟩ := by
+  simp only [Order.paymentRisk,bind,Except.bind,pure,Except.pure] at got
+  split at got
+  · cases got
+  rename_i other
+  split at got
+  · contradiction
+  rename_i full
+  split at got
+  · contradiction
+  rename_i good
+  simp [List.any_eq_true] at other full
+  refine ⟨other.1,other.2,full,?_⟩
+  intro k m
+  cases e : k.fromTime.before h.first.time || k.provedOn.before k.fromTime with
+  | false => rfl
+  | true => exact False.elim (good (List.any_eq_true.mpr ⟨k,m,e⟩))
+
 end Obligations.Audit.AssignmentRiskConsistency

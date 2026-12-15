@@ -246,6 +246,15 @@ private def Filing.assemble [DecidableEq Key] (f : Filing Key Party) (p : Policy
     times := times.both part
   return .assembled times
 
+/-- Когда связь писем не установлена, выбирается только дефект, который
+сохраняется даже с учётом дополнений. Первое замечание по основному
+письму может быть уже устранено в приложении. -/
+def reconcile [DecidableEq Key] (alone joined : Record Key) : Except Issue (Record Key) :=
+  if alone = joined then .ok joined
+  else match alone, joined with
+    | .defective _, .defective _ => .ok joined
+    | _, _ => .error .supplementScope
+
 private def Filing.inspectContents [DecidableEq Key] [DecidableEq Party] (f : Filing Key Party) (p : Policy Key)
     (asOf : Commencement.When) : Except Issue (Record Key) := do
   let allowed := fun (k : Channel Key) => p.channels.all (·.contains k)
@@ -255,10 +264,7 @@ private def Filing.inspectContents [DecidableEq Key] [DecidableEq Party] (f : Fi
   if p.supplements = .linked then return ← f.assemble p (f.main :: extra) asOf
   let alone ← f.assemble p [f.main] asOf
   let joined ← f.assemble p (f.main :: extra) asOf
-  if alone = joined then return alone
-  if let .defective _ := alone then
-    if let .defective _ := joined then return alone
-  throw .supplementScope
+  reconcile alone joined
 
 def Filing.inspect [DecidableEq Key] [DecidableEq Party] (f : Filing Key Party) (p : Policy Key)
     (asOf : Commencement.When) : Except Issue (Record Key) := do

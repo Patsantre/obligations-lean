@@ -144,8 +144,7 @@ private theorem recorded_leg [DecidableEq P] (b : Book String P) (m : Match) (k 
 
 /-- Обе стороны каждого сопоставления публичного зачёта представлены в
 историях соответствующих обязанностей на доступном срезе. -/
-theorem matched_histories [DecidableEq P] (b : Book String P) (ns : List (Notice P))
-    (posted : Moment) (r : Result P) (run : evaluate b ns posted = .ok r) (m : Match) (mem : m ∈ r.entries) :
+def MatchedHistories [DecidableEq P] (r : Result P) (m : Match) : Prop :=
     ∃ a p id known, m.passiveRef = (p.contract,p.duty) ∧
       legRow m a id known m.activePart ∈ r.book.records ∧ legRow m p id known m.passivePart ∈ r.book.records ∧
       ∀ (active : Bool) (cut seen : Moment) (d : Duty String P) (h : Delay.Case String P),
@@ -153,7 +152,11 @@ theorem matched_histories [DecidableEq P] (b : Book String P) (ns : List (Notice
         r.book.findDuty (if active then a else p) = .ok d →
         r.book.history (if active then a else p) cut seen = .ok h →
         HasConfirmedEnd h seen d.case.schedule.ref id m.effective
-          (if active then m.activePart else m.passivePart) .otherDischarge := by
+          (if active then m.activePart else m.passivePart) .otherDischarge
+
+theorem paired_histories [DecidableEq P] (b : Book String P) (ns : List (Notice P))
+    (r : Result P) (paired : r.PairedToSource b ns) (m : Match) (mem : m ∈ r.entries) :
+    MatchedHistories r m := by
   have reverseMem (xs : List Match) (inside : m ∈ xs) : m ∈ xs.reverse := by
     induction xs with
     | nil => cases inside
@@ -162,17 +165,21 @@ theorem matched_histories [DecidableEq P] (b : Book String P) (ns : List (Notice
       rcases List.mem_cons.mp inside with rfl | tail
       · exact List.mem_append_of_mem_right _ (.head _)
       · exact List.mem_append_of_mem_left _ (ih tail)
-  obtain ⟨a,p,id,known,ref,ha,hp⟩ := matching_rows (evaluate_paired _ _ _ _ run) m (reverseMem _ mem)
+  obtain ⟨a,p,id,known,ref,ha,hp⟩ := matching_rows paired m (reverseMem _ mem)
   refine ⟨a,p,id,known,ref,ha,hp,?_⟩
   intro active cut seen d h reached available found read
   cases active
   · exact recorded_leg r.book m p id known _ hp cut seen d h reached available found read
   · exact recorded_leg r.book m a id known _ ha cut seen d h reached available found read
 
+theorem matched_histories [DecidableEq P] (b : Book String P) (ns : List (Notice P))
+    (posted : Moment) (r : Result P) (run : evaluate b ns posted = .ok r) (m : Match) (mem : m ∈ r.entries) :
+    MatchedHistories r m :=
+  paired_histories b ns r (evaluate_paired _ _ _ _ run) m mem
+
 /-- Любая единица обеих проводок отсутствует в доступных частях
 соответствующего долга при последующем успешном чтении этой книги. -/
-theorem matched_units_excluded [DecidableEq P] (b : Book String P) (ns : List (Notice P))
-    (posted : Moment) (r : Result P) (run : evaluate b ns posted = .ok r) (m : Match) (mem : m ∈ r.entries) :
+def UnitsExcluded [DecidableEq P] (r : Result P) (m : Match) : Prop :=
     ∃ a p id known, m.passiveRef = (p.contract,p.duty) ∧
       legRow m a id known m.activePart ∈ r.book.records ∧ legRow m p id known m.passivePart ∈ r.book.records ∧
       ∀ (active : Bool) (cut seen : Moment) (d : Duty String P) (h : Delay.Case String P)
@@ -182,8 +189,12 @@ theorem matched_units_excluded [DecidableEq P] (b : Book String P) (ns : List (N
         r.book.history (if active then a else p) cut seen = .ok h →
         h.openParts scope cut seen = .ok out →
         (if active then m.activePart else m.passivePart).has u = true →
-        (out.filter (·.has u)).length = 0 := by
-  obtain ⟨a,p,id,known,ref,ha,hp,legs⟩ := matched_histories b ns posted r run m mem
+        (out.filter (·.has u)).length = 0
+
+theorem paired_units_excluded [DecidableEq P] (b : Book String P) (ns : List (Notice P))
+    (r : Result P) (paired : r.PairedToSource b ns) (m : Match) (mem : m ∈ r.entries) :
+    UnitsExcluded r m := by
+  obtain ⟨a,p,id,known,ref,ha,hp,legs⟩ := paired_histories b ns r paired m mem
   refine ⟨a,p,id,known,ref,ha,hp,?_⟩
   intro active cut seen d h scope out u reached available found read opened inside
   obtain ⟨e,member,identity,_,date,part,_,yes⟩ := legs active cut seen d h reached available found read
@@ -192,6 +203,11 @@ theorem matched_units_excluded [DecidableEq P] (b : Book String P) (ns : List (N
   apply OpenPartsConsistency.confirmed_unit_excluded h scope cut seen .atEvent false out u opened e member
   · exact ⟨identity.trans identity'.symm,by simp [Delay.Side.reached,date,reached],yes⟩
   · simpa only [part] using inside
+
+theorem matched_units_excluded [DecidableEq P] (b : Book String P) (ns : List (Notice P))
+    (posted : Moment) (r : Result P) (run : evaluate b ns posted = .ok r) (m : Match) (mem : m ∈ r.entries) :
+    UnitsExcluded r m :=
+  paired_units_excluded b ns r (evaluate_paired _ _ _ _ run) m mem
 
 inductive Rule where | entries | book
 

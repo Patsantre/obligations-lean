@@ -18,7 +18,7 @@ private theorem trans {x y z : X → Prop} (l : Sub x y) (r : Sub y z) : Sub x z
   fun i h => r i (l i h)
 
 section Maximal
-variable {X : Type} (step : (X → Prop) → X → Prop)
+variable {X : Type u} (step : (X → Prop) → X → Prop)
 
 private inductive Tower : (X → Prop) → Prop where
   | next {x} : Tower x → Tower (step x)
@@ -96,7 +96,7 @@ private def viable (s : (O → Prop) → Prop) :=
   ∀ (ps : List (O → Prop)), (∀ p ∈ ps, s p) →
     ∀ ids : List I, ∃ o, (∀ p ∈ ps, p o) ∧ ∀ i ∈ ids, P i o
 
-private theorem contained {X : Type} {C : (X → Prop) → Prop} (line : chain C)
+private theorem contained {X : Type u} {C : (X → Prop) → Prop} (line : chain C)
     (xs : List X) (all : ∀ i ∈ xs, union C i) :
     xs = [] ∨ ∃ s, C s ∧ ∀ i ∈ xs, s i := by
   induction xs with
@@ -110,17 +110,21 @@ private theorem contained {X : Type} {C : (X → Prop) → Prop} (line : chain C
       · exact ⟨t,ht,by simp [List.mem_cons,l i hi]; exact tail⟩
       · exact ⟨s,hs,by simp [List.mem_cons,hi]; exact fun j hj => r j (tail j hj)⟩
 
-private theorem maximal (finite : finiteCases P) :
-    ∃ s, viable P s ∧ ∀ t, Sub s t → viable P t → Sub t s := by
+/-- A family with the finite character property has an inclusion-maximal member. -/
+theorem maximalFamily {X : Type u} (good : (X → Prop) → Prop)
+    (empty : good (fun _ => False))
+    (localToGlobal : ∀ s, (∀ xs : List X, (∀ i ∈ xs, s i) →
+      ∃ t, good t ∧ ∀ i ∈ xs, t i) → good s) :
+    ∃ s, good s ∧ ∀ t, (∀ i, s i → t i) → good t → ∀ i, t i → s i := by
   letI := Classical.propDecidable
-  let can := fun s => ∃ t, Sub s t ∧ viable P t ∧ ¬ Sub t s
+  let can := fun s => ∃ t, Sub s t ∧ good t ∧ ¬ Sub t s
   let step := fun s => if h : can s then h.choose else s
   have inc (s) : Sub s (step s) := by
     dsimp only [step]
     split
     · rename_i h; exact h.choose_spec.1
     · exact fun _ h => h
-  have valid (s) (hs : Tower step s) : viable P s := by
+  have valid (s) (hs : Tower step s) : good s := by
     induction hs with
     | @next t _ ih =>
       dsimp only [step]
@@ -128,11 +132,11 @@ private theorem maximal (finite : finiteCases P) :
       · rename_i h; exact h.choose_spec.2.1
       · exact ih
     | limit C _ line ih =>
-      intro ps all ids
-      rcases contained line ps all with rfl | ⟨t,ht,ok⟩
-      · obtain ⟨o,w⟩ := finite ids
-        exact ⟨o,by simp,w⟩
-      · exact ih t ht ps ok ids
+      apply localToGlobal
+      intro xs all
+      rcases contained line xs all with rfl | ⟨t,ht,ok⟩
+      · exact ⟨_,empty,by simp⟩
+      · exact ⟨t,ih t ht,ok⟩
   let s := union (Tower step)
   obtain ⟨last,bound⟩ := fixed step inc
   refine ⟨s,valid _ last,?_⟩
@@ -143,6 +147,16 @@ private theorem maximal (finite : finiteCases P) :
   change Sub (step s) s at bound
   rw [show step s = h.choose from dif_pos h] at bound
   exact h.choose_spec.2.2 bound
+
+private theorem maximal (finite : finiteCases P) :
+    ∃ s, viable P s ∧ ∀ t, Sub s t → viable P t → Sub t s := by
+  apply maximalFamily (viable P)
+  · intro ps all ids
+    obtain ⟨o,w⟩ := finite ids
+    exact ⟨o,fun p m => (all p m).elim,w⟩
+  intro s liftFinite ps all ids
+  obtain ⟨t,ok,sub⟩ := liftFinite ps all
+  exact ok ps sub ids
 
 private def add (s : (O → Prop) → Prop) (q : O → Prop) := fun p => s p ∨ p = q
 

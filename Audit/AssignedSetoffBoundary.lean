@@ -32,12 +32,15 @@ private theorem sum_mono (parts : List Delay.Entry) (left right : Delay.Entry �
 
 private def barred (reading : Reading) (basis opens cut : Moment) (b : Option Moment) :=
   cut.before basis || !ClaimTransfer.Defences.survives basis b ||
-    ((reading == .sarbash2016) && !ClaimTransfer.Defences.survives opens b)
+      (reading == .sarbash2016 && b.any (fun t => !basis.before t)) ||
+    (reading != .plenum54 && !ClaimTransfer.Defences.survives opens b)
 
 private theorem still_open (reading : Reading) (basis opens cut : Moment) {a b} (order : Ordered a b)
     (openAt : barred reading basis opens cut a = false) : barred reading basis opens cut b = false := by
   simp [barred] at openAt ⊢
-  exact ⟨⟨openAt.1.1,survives_later _ order openAt.1.2⟩,fun h => survives_later _ order (openAt.2 h)⟩
+  refine ⟨⟨⟨openAt.1.1.1,survives_later _ order openAt.1.1.2⟩,?_⟩,fun h => survives_later _ order (openAt.2 h)⟩
+  intro h
+  simpa using strict_later basis order (by simpa using openAt.1.2 h)
 
 theorem eligible_mono (reading : Reading) (n : Setoff.Notice P) (d : Discharge.Duty String P)
     (basis cut : Moment) {early late : Option Moment} (order : Ordered early late)
@@ -77,7 +80,7 @@ theorem reading_amounts (n : Setoff.Notice P) (d : Discharge.Duty String P)
   | false =>
     have allowed : barred .plenum54 basis d.case.schedule.opens cut b = false := by
       simp [barred] at e ⊢
-      exact e.1
+      exact e.1.1
     unfold barred at e allowed
     cases term : n.active.term <;>
       simp only [eligible,e,allowed,term,Bool.false_eq_true,if_false,pure,Except.pure,bind,Except.bind] at book plenum <;>

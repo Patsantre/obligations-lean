@@ -101,6 +101,8 @@ private def payableAmounts (r : Except (DefaultInterest.Issue String) (Recovery 
   | .ok (.settled ⟨.ok i,.payable (.ok p) (.ok d)⟩) => some (i,p,d)
   | _ => none
 
+set_option maxRecDepth 8192 in
+set_option maxHeartbeats 8000000 in
 theorem partialBarrierAndJointPayments :
     let half : Delay.Case String String := {blocked with barriers := blocked.barriers.map fun (b : Delay.Barrier String String) => {b with part := ⟨0,50000⟩}}
     let d := payment .paidDamages 80
@@ -109,7 +111,7 @@ theorem partialBarrierAndJointPayments :
     (separately half).toOption = some (25,some 50) ∧ payableAmounts (combined half) = some (25,50,25) ∧
       payableAmounts (combined blocked {(losses delayed) with receipts := [d]}) = some (20,0,0) ∧
       payableAmounts (combined blocked {(losses delayed) with receipts := [d,p,i,d]}) = some (0,0,0) := by
-  native_decide
+  repeat' first | rfl | constructor
 
 private def capitalization (a : Account String String) (business : Evidence) : CompoundTerms String String :=
   { ref := a.ref, basis := .agreement "капитализация" business, applicable := yes,
@@ -136,7 +138,7 @@ theorem dischargedInterestDoesNotCompound :
       receipts := [{payment .paidDamages 20000 with when := close 2, known := close 2}]}
     (a.price f {compound := some t} (close 3) (close 7)).toOption.map Priced.awarded = some 10000 ∧
       payableAmounts (viaRecovery a f {} {compound := some t} 3) = some (0,0,0) := by
-  native_decide
+  repeat' first | rfl | constructor
 
 private def specialStatute : Account String String :=
   {account 2 365 with special := some (.statute "специальная ставка",fun _ => some 1460)}
