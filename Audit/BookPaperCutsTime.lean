@@ -38,7 +38,7 @@ theorem exactDates (b : Bool) (ys ns : List Nat) :
     accepted b ys ns = true ↔ judged b ys ns := by
   rw [accepted,BookBoundary.check_iff]
   simp [BookBoundary.explains,judged,outcome]
-  
+
 theorem cutoff (b : Bool) (x : Nat) :
     survives (tick x) (firstNotice (dates b)) = true ↔ x ≤ if b then 2 else 4 := by
   rw [survivesFirstNotice]
