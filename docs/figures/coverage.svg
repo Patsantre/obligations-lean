@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="458" viewBox="0 0 1000 458"
      role="img" aria-labelledby="title desc">
 <title id="title">Участие выбранных положений в общих доказательствах</title>
-<desc id="desc">Понятие обязательства — 14 из 14. Исполнение — 68 из 68. Обеспечение — 80 из 80. Перемена лиц — 15 из 41. Ответственность — 12 из 47. Прекращение — 9 из 22.</desc>
+<desc id="desc">Понятие обязательства — 14 из 14. Исполнение — 68 из 68. Обеспечение — 80 из 80. Перемена лиц — 41 из 41. Ответственность — 47 из 47. Прекращение — 22 из 22.</desc>
 <g font-family="Arial, Liberation Sans, Helvetica, sans-serif">
 <rect x="1" y="1" width="998" height="456" rx="19" fill="#f5f9f8" stroke="#d2e2df" stroke-width="2"/>
 <text x="44" y="58" fill="#102c3a" font-size="33" font-weight="700" text-anchor="start">Связи с общими доказательствами</text>
-<text x="950" y="58" fill="#007862" font-size="33" font-weight="700" text-anchor="end">198 из 272</text>
+<text x="950" y="58" fill="#007862" font-size="33" font-weight="700" text-anchor="end">272 из 272</text>
 <rect x="46" y="86" width="19" height="19" rx="4" fill="#007862"/>
 <text x="76" y="103" fill="#102c3a" font-size="22" font-weight="400" text-anchor="start">Связь подтверждена</text>
 <rect x="374" y="86" width="19" height="19" rx="4" fill="#c9d8dc"/>
@@ -29,17 +29,17 @@
 <text x="46" y="322" fill="#536e79" font-size="23" font-weight="400" text-anchor="start">4</text>
 <text x="85" y="322" fill="#102c3a" font-size="23" font-weight="500" text-anchor="start">Перемена лиц</text>
 <rect x="377" y="302" width="226.525" height="24" rx="4" fill="#c9d8dc"/>
-<rect x="377" y="302" width="82.875" height="24" rx="4" fill="#007862"/>
-<text x="952" y="322" fill="#102c3a" font-size="23" font-weight="700" text-anchor="end">15 из 41</text>
+<rect x="377" y="302" width="226.525" height="24" rx="4" fill="#007862"/>
+<text x="952" y="322" fill="#102c3a" font-size="23" font-weight="700" text-anchor="end">41 из 41</text>
 <text x="46" y="372" fill="#536e79" font-size="23" font-weight="400" text-anchor="start">5</text>
 <text x="85" y="372" fill="#102c3a" font-size="23" font-weight="500" text-anchor="start">Ответственность</text>
 <rect x="377" y="352" width="259.675" height="24" rx="4" fill="#c9d8dc"/>
-<rect x="377" y="352" width="66.3" height="24" rx="4" fill="#007862"/>
-<text x="952" y="372" fill="#102c3a" font-size="23" font-weight="700" text-anchor="end">12 из 47</text>
+<rect x="377" y="352" width="259.675" height="24" rx="4" fill="#007862"/>
+<text x="952" y="372" fill="#102c3a" font-size="23" font-weight="700" text-anchor="end">47 из 47</text>
 <text x="46" y="422" fill="#536e79" font-size="23" font-weight="400" text-anchor="start">6</text>
 <text x="85" y="422" fill="#102c3a" font-size="23" font-weight="500" text-anchor="start">Прекращение</text>
 <rect x="377" y="402" width="121.55" height="24" rx="4" fill="#c9d8dc"/>
-<rect x="377" y="402" width="49.725" height="24" rx="4" fill="#007862"/>
-<text x="952" y="422" fill="#102c3a" font-size="23" font-weight="700" text-anchor="end">9 из 22</text>
+<rect x="377" y="402" width="121.55" height="24" rx="4" fill="#007862"/>
+<text x="952" y="422" fill="#102c3a" font-size="23" font-weight="700" text-anchor="end">22 из 22</text>
 </g>
 </svg>

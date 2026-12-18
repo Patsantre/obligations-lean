@@ -1,5 +1,7 @@
 # Связь положений книги с общим решением
 
+[Итоговый снимок](BookJointTheoryScope.tsv) содержит 272 прямых вхождения по позициям в совокупное доказательство, 256 различных теорем. [Описание](BookJointTheory.md) разграничивает проверку связей и вывод о совместимости.
+
 Для [выбора нескольких действий](BookChoiceGroupsComplete.md) проверены зависимости шести теорем от 1.4/1, 1.4/2, 1.5/§ и 1.6/2 через план 105 параграфов.
 
 ## Что проверено по всему тексту
@@ -277,3 +279,47 @@
 В [снимке по переносу остатка к уступке](BookAssetCutsScope.tsv) число теорем, связанных с общим планом, достигло 452. [boundary105](BookAssetCutsComplete.md) использует 140 положений. Добавились § 28 главы 3, четвёртая позиция § 1 и § 2 главы 4. Связи подтверждены для 198 из 272 позиций. Для 74 позиций зависимость ещё не установлена.
 
 Для сверки выполните `python3 Audit/verify-scope.py ../obligations-lean-materials/verification/assetcuts/edges.tsv Obligations.Audit.BookAssetCuts.boundary105 | cmp Audit/BookAssetCutsScope.tsv -`.
+
+В [снимке по двум уступкам](BookPaperCutsScope.tsv) число теорем, связанных с общим планом, достигло 460. [boundary105](BookPaperCutsComplete.md) использует 141 положение. Добавились третья позиция § 4 и § 5 главы 4. Связи подтверждены для 200 из 272 позиций. Для 72 позиций зависимость ещё не установлена.
+
+Для сверки выполните `python3 Audit/verify-scope.py ../obligations-lean-materials/verification/papercuts/edges.tsv Obligations.Audit.BookPaperCuts.boundary105 | cmp Audit/BookPaperCutsScope.tsv -`.
+
+В [снимке по двум основаниям перехода](BookAssentCutsScope.tsv) число теорем, связанных с общим планом, достигло 465. Число положений, использованных в [boundary105](BookAssentCutsComplete.md), составляет 147. Добавились обе позиции § 6 и четыре позиции § 7 главы 4. Связи подтверждены для 206 из 272 позиций. Для 66 позиций зависимость ещё не установлена.
+
+Для сверки выполните `python3 Audit/verify-scope.py ../obligations-lean-materials/verification/assentcuts/edges.tsv Obligations.Audit.BookAssentCuts.boundary105 | cmp Audit/BookAssentCutsScope.tsv -`.
+
+В [снимке по будущей уступке](BookDateCutsScope.tsv) 468 теорем связаны с общим планом. В [boundary105](BookDateCutsComplete.md) использовано 148 позиций. Добавились четыре позиции §§ 8–9 главы 4. Связи подтверждены для 210 из 272 позиций. Для 62 позиций зависимость ещё не установлена.
+
+Для сверки выполните `python3 Audit/verify-scope.py ../obligations-lean-materials/verification/datecuts/edges.tsv Obligations.Audit.BookDateCuts.boundary105 | cmp Audit/BookDateCutsScope.tsv -`.
+
+В [снимке по цене и передаче полученного](BookPriceCutsScope.tsv) 474 теоремы связаны с общим планом. В [boundary105](BookPriceCutsComplete.md) использовано 149 позиций. Добавились первые две позиции § 10 главы 4, третья была связана ранее. Связи подтверждены для 212 из 272 позиций. Для 60 позиций зависимость ещё не установлена.
+
+Для сверки выполните `python3 Audit/verify-scope.py ../obligations-lean-materials/verification/pricecuts/edges.tsv Obligations.Audit.BookPriceCuts.boundary105 | cmp Audit/BookPriceCutsScope.tsv -`.
+
+В [снимке по ответственности цедента](BookRiskCutsScope.tsv) 478 теорем связаны с общим планом. В [boundary105](BookRiskCutsComplete.md) использовано 153 позиции. Добавились первые три позиции § 11 главы 4. Связи подтверждены для 215 из 272 позиций. Для 57 позиций зависимость ещё не установлена.
+
+Для сверки выполните `python3 Audit/verify-scope.py ../obligations-lean-materials/verification/riskcuts/edges.tsv Obligations.Audit.BookRiskCuts.boundary105 | cmp Audit/BookRiskCutsScope.tsv -`.
+
+В [снимке по переводу долга](BookIncomingCutsScope.tsv) 482 теоремы связаны с общим планом. В [boundary105](BookIncomingCutsComplete.md) использовано 155 позиций. Добавились пять позиций §§ 12–13 главы 4. Связи подтверждены для 220 из 272 позиций. Для 52 позиций зависимость ещё не установлена.
+
+Для сверки выполните `python3 Audit/verify-scope.py ../obligations-lean-materials/verification/incomingcuts/edges.tsv Obligations.Audit.BookIncomingCuts.boundary105 | cmp Audit/BookIncomingCutsScope.tsv -`.
+
+В [снимке по передаче договора](BookPackageCutsScope.tsv) 486 теорем связаны с общим планом. В [boundary105](BookPackageCutsComplete.md) использовано 158 позиций. Добавились четыре позиции §§ 14–16 главы 4. Связи подтверждены для 224 из 272 позиций, включая все выбранные положения глав 1–4. Для 48 позиций зависимость ещё не установлена.
+
+Для сверки выполните `python3 Audit/verify-scope.py ../obligations-lean-materials/verification/packagecuts/edges.tsv Obligations.Audit.BookPackageCuts.boundary105 | cmp Audit/BookPackageCutsScope.tsv -`.
+
+В [снимке по убыткам заказчика](BookLossCutsScope.tsv) 489 теорем связаны с общим планом. В [boundary105](BookLossCutsComplete.md) использовано 162 позиции. Добавились восемь позиций §§ 1–3 главы 5. Связи подтверждены для 232 из 272 позиций. Для 40 позиций зависимость ещё не установлена.
+
+Для сверки выполните `python3 Audit/verify-scope.py ../obligations-lean-materials/verification/losscuts/edges.tsv Obligations.Audit.BookLossCuts.boundary105 | cmp Audit/BookLossCutsScope.tsv -`.
+
+В [снимке по остаткам долга](BookBalanceCutsScope.tsv) 492 теоремы связаны с общим планом. В [boundary105](BookBalanceCutsComplete.md) использовано 169 позиций. Добавились двенадцать позиций §§ 4–9 главы 5. Связи подтверждены для 244 из 272 позиций. Для 28 позиций зависимость ещё не установлена.
+
+Для сверки выполните `python3 Audit/verify-scope.py ../obligations-lean-materials/verification/balancecuts/edges.tsv Obligations.Audit.BookBalanceCuts.boundary105 | cmp Audit/BookBalanceCutsScope.tsv -`.
+
+В [снимке по основаниям ответственности](BookFaultCutsScope.tsv) 496 теорем связаны с общим планом. В [boundary105](BookFaultCutsComplete.md) использовано 178 позиций. Добавились 15 позиций §§ 10–16 главы 5. Связи подтверждены для 259 из 272 позиций. Осталось 13 позиций главы 6.
+
+Для сверки выполните `python3 Audit/verify-scope.py ../obligations-lean-materials/verification/faultcuts/edges.tsv Obligations.Audit.BookFaultCuts.boundary105 | cmp Audit/BookFaultCutsScope.tsv -`.
+
+В [снимке по прекращению](BookEndCutsScope.tsv) 499 теорем связаны с общим планом. В [boundary105](BookEndCutsComplete.md) использовано 185 позиций. Добавились 13 позиций главы 6. Связи подтверждены для 272 из 272 позиций. Это совокупный охват по доказательствам.
+
+Для сверки выполните `python3 Audit/verify-scope.py ../obligations-lean-materials/verification/endcuts/edges.tsv Obligations.Audit.BookEndCuts.boundary105 | cmp Audit/BookEndCutsScope.tsv -`.

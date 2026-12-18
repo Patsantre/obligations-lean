@@ -495,6 +495,18 @@ if sys.argv[1:] == ["--lean"]:
     imports.add("Audit.BookCloseCutsComplete")
     imports.add("Audit.BookEarnestCutsComplete")
     imports.add("Audit.BookAssetCutsComplete")
+    imports.add("Audit.BookPaperCutsComplete")
+    imports.add("Audit.BookAssentCutsComplete")
+    imports.add("Audit.BookDateCutsComplete")
+    imports.add("Audit.BookPriceCutsComplete")
+    imports.add("Audit.BookRiskCutsComplete")
+    imports.add("Audit.BookIncomingCutsComplete")
+    imports.add("Audit.BookPackageCutsComplete")
+    imports.add("Audit.BookLossCutsComplete")
+    imports.add("Audit.BookBalanceCutsComplete")
+    imports.add("Audit.BookFaultCutsComplete")
+    imports.add("Audit.BookEndCutsComplete")
+    imports.add("Audit.BookJointTheoryHistories")
     imports.add("Audit.BookCoercionTests")
     imports.add("Audit.BookDiagnosisTest")
     for mod in sorted(imports):
@@ -971,10 +983,33 @@ if sys.argv[1:] == ["--lean"]:
             "BookEarnestCuts.examples105","BookEarnestCuts.uniqueBasis","BookEarnestCuts.proved","BookEarnestCuts.boundary105",
             "BookAssetCuts.decision105", "BookAssetCuts.overlap105",
             "BookAssetCuts.examples105","BookAssetCuts.alternative105","BookAssetCuts.reconciled","BookAssetCuts.boundary105",
+            "BookPaperCuts.decision105", "BookPaperCuts.joint105",
+            "BookPaperCuts.examples105","BookPaperCuts.limits105","BookPaperCuts.unique105","BookPaperCuts.finished105","BookPaperCuts.half105","BookPaperCuts.ownRequiresBalance","BookPaperCuts.boundary105",
+            "BookAssentCuts.decision105", "BookAssentCuts.inverse105",
+            "BookAssentCuts.examples105","BookAssentCuts.unique105","BookAssentCuts.eligible","BookAssentCuts.adverse","BookAssentCuts.sameReport","BookAssentCuts.boundary105",
+            "BookDateCuts.decision105", "BookDateCuts.examples105","BookDateCuts.preserved","BookDateCuts.unchanged","BookDateCuts.separate","BookDateCuts.boundary105",
+            "BookPriceCuts.decision105", "BookPriceCuts.examples105","BookPriceCuts.before105","BookPriceCuts.after105","BookPriceCuts.inverse105","BookPriceCuts.boundary105",
+            "BookRiskCuts.decision105", "BookRiskCuts.examples105","BookRiskCuts.bounds105","BookRiskCuts.costRule","BookRiskCuts.risks","BookRiskCuts.boundary105",
+            "BookIncomingCuts.decision105", "BookIncomingCuts.examples105","BookIncomingCuts.distinguish105","BookIncomingCuts.handoff","BookIncomingCuts.payments","BookIncomingCuts.boundary105",
+            "BookPackageCuts.decision105", "BookPackageCuts.examples105","BookPackageCuts.inverse105","BookPackageCuts.inventory","BookPackageCuts.security","BookPackageCuts.boundary105",
+            "BookLossCuts.decision105", "BookLossCuts.examples105","BookLossCuts.inverse105","BookLossCuts.splitAward","BookLossCuts.compatible","BookLossCuts.boundary105",
+            "BookBalanceCuts.decision105", "BookBalanceCuts.examples105","BookBalanceCuts.inverse105","BookBalanceCuts.cleared","BookBalanceCuts.episode","BookBalanceCuts.boundary105",
+            "BookFaultCuts.decision105", "BookFaultCuts.examples105","BookFaultCuts.inverse105","BookFaultCuts.route","BookFaultCuts.reduction","BookFaultCuts.boundary105",
+            "BookEndCuts.decision105", "BookEndCuts.examples105","BookEndCuts.inverse105","BookEndCuts.branches","BookEndCuts.timing","BookEndCuts.boundary105",
             "BookAuthorSources.repeated105", "BookAuthorSources.restored105", "BookAuthorSources.incompatible105"]
+    print("namespace Obligations.Audit.BookJointTheory")
     print("def reviewedPoints := And.intro", pair(["Obligations.Audit." + n for n in core]),
           pair([proofs[k] for k in out]))
-    print("#print axioms reviewedPoints")
+    print("""def statementOf {p : Prop} (_ : p) : Prop := p
+def theory : Prop := statementOf reviewedPoints
+theorem reviewed105 : all105 theory := author105 (theory := theory) reviewedPoints
+theorem complete105 : all105 theory ∧ byReading theory ∧ histories theory ∧ casesChecked theory := by
+  have both : byReading theory := readings105 (t := theory) reviewedPoints
+  exact ⟨reviewed105,both,histories105 both,controls105 both⟩
+#print axioms reviewedPoints
+#print axioms reviewed105
+#print axioms complete105
+end Obligations.Audit.BookJointTheory""")
     sys.exit()
 print("# Сверка отдельных положений книги с Lean\n")
 print(f"Для каждой из {len(out)} позиций указано одно проверенное положение. "

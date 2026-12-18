@@ -6,7 +6,7 @@ from xml.sax.saxutils import escape
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "docs" / "figures"
-SCOPE = ROOT / "Audit" / "BookAssetCutsScope.tsv"
+SCOPE = ROOT / "Audit" / "BookJointTheoryScope.tsv"
 
 
 def label(x, y, value, size, color, weight=400, anchor="start"):
